@@ -23,7 +23,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtGui import (
     QFont, QTextCursor, QKeyEvent, QFontMetrics,
-    QColor, QTextCharFormat
+    QColor, QTextCharFormat, QIcon
 )
 from PyQt5.QtCore import (
     Qt, QSize, pyqtSignal, QTimer, QPropertyAnimation,
@@ -32,6 +32,7 @@ from PyQt5.QtCore import (
 
 from client.ui.components.reply_preview import ReplyPreviewBar
 from client.ui.components.emoji_picker import EmojiPicker
+from client.ui.components.icons import apply_icon
 from client.themes.fonts import get_font_family
 from client.themes.catppuccin import Palette, AccentColor
 
@@ -108,10 +109,11 @@ class MessageInput(QWidget):
         self._edit_label.setObjectName("replyPreviewAuthor")
         edit_bar_layout.addWidget(self._edit_label, 1)
 
-        edit_close_btn = QPushButton("✕")
+        edit_close_btn = QPushButton()
         edit_close_btn.setObjectName("replyCloseButton")
         edit_close_btn.setCursor(Qt.PointingHandCursor)
         edit_close_btn.clicked.connect(self.cancel_edit)
+        apply_icon(edit_close_btn, "close", self._palette.overlay1, 12, "✕", 11)
         edit_bar_layout.addWidget(edit_close_btn)
 
         main_layout.addWidget(self._edit_bar)
@@ -122,11 +124,10 @@ class MessageInput(QWidget):
         input_row.setSpacing(6)
 
         # Кнопка прикрепить файл
-        self._attach_btn = QPushButton("📎")
+        self._attach_btn = QPushButton()
         self._attach_btn.setObjectName("iconButton")
         self._attach_btn.setCursor(Qt.PointingHandCursor)
         self._attach_btn.setToolTip("Прикрепить файл")
-        self._attach_btn.setFont(QFont(get_font_family("emoji"), 16))
         self._attach_btn.setFixedSize(40, 40)
         input_row.addWidget(self._attach_btn)
 
@@ -154,20 +155,18 @@ class MessageInput(QWidget):
         buttons_row.setSpacing(2)
 
         # Эмодзи
-        self._emoji_btn = QPushButton("😊")
+        self._emoji_btn = QPushButton()
         self._emoji_btn.setObjectName("iconButton")
         self._emoji_btn.setCursor(Qt.PointingHandCursor)
         self._emoji_btn.setToolTip("Эмодзи")
-        self._emoji_btn.setFont(QFont(get_font_family("emoji"), 16))
         self._emoji_btn.setFixedSize(36, 36)
         buttons_row.addWidget(self._emoji_btn)
 
         # Отправить
-        self._send_btn = QPushButton("➤")
+        self._send_btn = QPushButton()
         self._send_btn.setObjectName("sendButton")
         self._send_btn.setCursor(Qt.PointingHandCursor)
         self._send_btn.setToolTip("Отправить (Enter)")
-        self._send_btn.setFont(QFont(get_font_family("ui"), 16))
         self._send_btn.setEnabled(False)
         buttons_row.addWidget(self._send_btn)
 
@@ -183,11 +182,26 @@ class MessageInput(QWidget):
         self._char_counter.setVisible(False)
         main_layout.addWidget(self._char_counter)
 
+        # Применяем иконки после создания всех кнопок
+        self._apply_icons()
+
     def _connect_signals(self) -> None:
         """Подключает сигналы."""
         self._attach_btn.clicked.connect(self._on_attach_clicked)
         self._emoji_btn.clicked.connect(self._on_emoji_clicked)
         self._send_btn.clicked.connect(self._on_submit)
+
+    def _apply_icons(self) -> None:
+        """Ставит SVG-иконки кнопок ввода под текущую тему."""
+        apply_icon(self._attach_btn, "attach", self._palette.subtext1, 18, "📎", 16)
+        apply_icon(self._emoji_btn, "emoji", self._palette.subtext1, 18, "😊", 16)
+        # Иконка отправки тёмная — фон кнопки акцентный
+        apply_icon(self._send_btn, "send", self._palette.crust, 18, "➤", 16)
+
+        # В режиме редактирования кнопка отправки — «сохранить» (галочка)
+        if self._edit_message_id:
+            self._send_btn.setText("✓")
+            self._send_btn.setFont(QFont(get_font_family("ui"), 16))
 
     # ========================
     # Public API
@@ -226,8 +240,10 @@ class MessageInput(QWidget):
         self._text_edit.moveCursor(QTextCursor.End)
         self._text_edit.setFocus()
 
-        # Меняем кнопку отправки
+        # Меняем кнопку отправки: убираем иконку, ставим текст-галочку
+        self._send_btn.setIcon(QIcon())
         self._send_btn.setText("✓")
+        self._send_btn.setFont(QFont(get_font_family("ui"), 16))
         self._send_btn.setToolTip("Сохранить (Enter)")
         self._send_btn.setEnabled(True)
 
@@ -238,7 +254,7 @@ class MessageInput(QWidget):
             self._edit_original_content = None
             self._edit_bar.setVisible(False)
             self._text_edit.clear()
-            self._send_btn.setText("➤")
+            self._apply_icons()
             self._send_btn.setToolTip("Отправить (Enter)")
             self._send_btn.setEnabled(False)
 
@@ -272,10 +288,11 @@ class MessageInput(QWidget):
         self._text_edit.setFocus()
 
     def set_theme(self, palette: Palette, accent: AccentColor) -> None:
-        """Обновляет тему."""
+        """Обновляет тему (включая перекраску SVG-иконок)."""
         self._palette = palette
         self._accent = accent
         self._text_edit.set_theme(palette, accent)
+        self._apply_icons()
 
     def clear_input(self) -> None:
         """Очищает поле ввода."""

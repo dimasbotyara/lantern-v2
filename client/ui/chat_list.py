@@ -23,6 +23,7 @@ from PyQt5.QtCore import (
 )
 
 from client.ui.components.avatar import AvatarWidget, load_server_avatar
+from client.ui.components.icons import apply_icon
 from client.themes.fonts import get_font_family
 from client.themes.catppuccin import Palette, AccentColor
 from client.utils.helpers import (
@@ -132,12 +133,12 @@ class ChatListSidebar(QWidget):
         self._search_input.textChanged.connect(self._on_search)
         search_row.addWidget(self._search_input, 1)
 
-        self._new_chat_btn = QPushButton("+")
+        self._new_chat_btn = QPushButton()
         self._new_chat_btn.setObjectName("iconButton")
         self._new_chat_btn.setCursor(Qt.PointingHandCursor)
         self._new_chat_btn.setToolTip("Новый чат")
-        self._new_chat_btn.setFont(QFont(get_font_family("ui"), 24))
         self._new_chat_btn.setFixedSize(36, 36)
+        self._apply_plus_icon()
         self._new_chat_btn.clicked.connect(self.new_chat_requested.emit)
         search_row.addWidget(self._new_chat_btn)
 
@@ -264,7 +265,12 @@ class ChatListSidebar(QWidget):
         """Обновляет тему."""
         self._palette = palette
         self._accent = accent
+        self._apply_plus_icon()
         self._render_chats(self._chats)
+
+    def _apply_plus_icon(self) -> None:
+        """Иконка «+» нового чата под текущую тему."""
+        apply_icon(self._new_chat_btn, "plus", self._palette.text, 16, "+", 20)
 
     # ========================
     # Rendering

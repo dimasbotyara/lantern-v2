@@ -55,6 +55,9 @@ from client.ui.components.emoji_picker import EmojiPicker
 from client.ui.components.connection_bar import ConnectionBar
 from client.ui.components.notification import ToastNotification, send_system_notification
 from client.ui.components.avatar import set_avatar_theme
+from client.ui.components.icons import apply_icon
+from client.ui.components.search_bar import SearchBar
+from client.ui.components.pinned_dialog import PinnedMessagesDialog
 
 
 class MainWindow(QMainWindow):
@@ -201,15 +204,25 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self._chat_header_status)
         header_layout.addStretch()
 
-        # Header buttons
-        # (кнопки поиска и закрепов убраны — они были декоративными:
-        #  ни к чему не подключались и ничего не делали)
-        poll_btn = self._header_button("📊", "Создать опрос")
-        poll_btn.clicked.connect(self._on_create_poll)
+        # Header buttons (SVG-иконки, эмодзи — fallback если QtSvg недоступен)
+        self._search_btn = self._header_button("search", "🔍", "Поиск по сообщениям")
+        self._search_btn.clicked.connect(self._on_toggle_search)
+        self._pin_btn = self._header_button("pin", "📌", "Закреплённые сообщения")
+        self._pin_btn.clicked.connect(self._on_show_pinned)
+        self._poll_btn = self._header_button("poll", "📊", "Создать опрос")
+        self._poll_btn.clicked.connect(self._on_create_poll)
 
-        header_layout.addWidget(poll_btn)
+        header_layout.addWidget(self._search_btn)
+        header_layout.addWidget(self._pin_btn)
+        header_layout.addWidget(self._poll_btn)
 
         active_layout.addWidget(self._chat_header)
+
+        # Панель поиска по сообщениям (скрыта, открывается кнопкой 🔍)
+        self._search_bar = SearchBar(self._palette, self._accent)
+        self._search_bar.search_submitted.connect(self._on_search_submitted)
+        self._search_bar.result_selected.connect(self._on_search_result_selected)
+        active_layout.addWidget(self._search_bar)
 
         # Chat view
         self._chat_view = ChatView(self._palette, self._accent)
@@ -253,15 +266,19 @@ class MainWindow(QMainWindow):
         main_page_layout.addWidget(self._splitter)
         self._stack.addWidget(main_page)
 
-    def _header_button(self, icon: str, tooltip: str) -> QPushButton:
+    def _header_button(self, icon_name: str, fallback_emoji: str, tooltip: str) -> QPushButton:
         from PyQt5.QtWidgets import QPushButton
-        btn = QPushButton(icon)
+        btn = QPushButton()
         btn.setObjectName("iconButton")
         btn.setCursor(Qt.PointingHandCursor)
         btn.setToolTip(tooltip)
-        btn.setFont(QFont(get_font_family("emoji"), 14))
         btn.setFixedSize(36, 36)
+        self._apply_header_icon(btn, icon_name, fallback_emoji)
         return btn
+
+    def _apply_header_icon(self, btn: QPushButton, icon_name: str, fallback_emoji: str) -> None:
+        """Перекрашивает иконку кнопки шапки под текущую тему."""
+        apply_icon(btn, icon_name, self._palette.subtext0, 18, fallback_emoji, 14)
 
     # ========================
     # System Tray
@@ -691,6 +708,71 @@ class MainWindow(QMainWindow):
         self._chat_stack.setCurrentIndex(0)  # Empty state
 
     # ========================
+    # Search & Pinned
+    # ========================
+
+    def _on_toggle_search(self) -> None:
+        """Кнопка 🔍 — показать/скрыть панель поиска по текущему чату."""
+        if not self._current_chat_id:
+            return
+        if self._search_bar.isVisible():
+            self._search_bar.setVisible(False)
+            self._message_input.set_focus()
+        else:
+            self._search_bar.open_for_chat()
+
+    def _on_search_submitted(self, query: str) -> None:
+        asyncio.ensure_future(self._do_search(query))
+
+    async def _do_search(self, query: str) -> None:
+        if not self._current_chat_id:
+            return
+        result = await api_client.search_messages(self._current_chat_id, query)
+        if result.success and isinstance(result.data, dict):
+            self._search_bar.set_results(
+                query,
+                result.data.get("messages", []),
+                result.data.get("total", 0),
+            )
+        else:
+            self._search_bar.set_error(result.error or "Ошибка поиска")
+
+    def _on_search_result_selected(self, msg: dict) -> None:
+        """Клик по результату — скролл к сообщению в чате."""
+        message_id = msg.get("id", "")
+        if message_id:
+            self._chat_view.scroll_to_message(message_id)
+            self._message_input.set_focus()
+
+    def _on_show_pinned(self) -> None:
+        """Кнопка 📌 — список закреплённых сообщений текущего чата."""
+        if self._current_chat_id:
+            asyncio.ensure_future(self._show_pinned_dialog())
+
+    async def _show_pinned_dialog(self) -> None:
+        result = await api_client.get_pinned_messages(self._current_chat_id)
+        if not result.success:
+            ToastNotification(
+                "Закреплённые",
+                result.error or "Не удалось загрузить закреплённые сообщения",
+                emoji="❌",
+            ).show_animated()
+            return
+
+        pinned = result.data or []
+        if not pinned:
+            ToastNotification(
+                "Закреплённые",
+                "В этом чате нет закреплённых сообщений",
+                emoji="📌",
+            ).show_animated()
+            return
+
+        dialog = PinnedMessagesDialog(pinned, self._palette, self._accent, self)
+        dialog.message_selected.connect(self._chat_view.scroll_to_message)
+        dialog.exec_()
+
+    # ========================
     # Chat Handlers
     # ========================
 
@@ -700,6 +782,8 @@ class MainWindow(QMainWindow):
     async def _load_chat(self, chat_id: str) -> None:
         self._current_chat_id = chat_id
         self._chat_stack.setCurrentIndex(1)
+        # Панель поиска от прошлого чата не нужна
+        self._search_bar.setVisible(False)
 
         # Загружаем историю
         result = await api_client.get_messages(chat_id, limit=50)
@@ -923,6 +1007,11 @@ class MainWindow(QMainWindow):
         self._chat_view.set_theme(self._palette, self._accent)
         self._sidebar.set_theme(self._palette, self._accent)
         self._message_input.set_theme(self._palette, self._accent)
+        self._search_bar.set_theme(self._palette, self._accent)
+        # Перекрашиваем SVG-иконки шапки
+        self._apply_header_icon(self._search_btn, "search", "🔍")
+        self._apply_header_icon(self._pin_btn, "pin", "📌")
+        self._apply_header_icon(self._poll_btn, "poll", "📊")
 
     def _on_fonts_changed(self, fonts: dict) -> None:
         """Применяет настройки шрифтов и сохраняет их в конфиг."""
