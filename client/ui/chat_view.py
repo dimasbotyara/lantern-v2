@@ -204,7 +204,8 @@ class ChatView(QWidget):
 
         self._model.set_last_read_message_id(last_read_message_id)
         
-        # Очищаем кэш делегата перед загрузкой новых сообщений (避免артефактов от старого чата)
+        # Очищаем кэш делегата перед загрузкой новых сообщений
+        # (иначе останутся артефакты от предыдущего чата)
         self._delegate.invalidate_cache()
         
         self._model.load_messages(messages)

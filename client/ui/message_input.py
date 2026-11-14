@@ -247,6 +247,30 @@ class MessageInput(QWidget):
         self._text_edit.insertPlainText(emoji)
         self._text_edit.setFocus()
 
+    def set_enter_sends(self, enabled: bool) -> None:
+        """Настраивает поведение Enter (настройка чата)."""
+        self._text_edit.set_enter_sends(enabled)
+
+    @property
+    def reply_message_id(self) -> Optional[str]:
+        """ID сообщения, на которое сейчас отвечаем (или None)."""
+        return self._reply_message_id
+
+    def restore_text(self, text: str, reply_to_id: str = "") -> None:
+        """
+        Возвращает неотправленный текст в поле ввода.
+
+        Вызывается, когда отправка не удалась (нет соединения):
+        текст уже был очищен, терять его молча нельзя.
+        """
+        self._text_edit.setPlainText(text)
+        self._text_edit.moveCursor(QTextCursor.End)
+        if reply_to_id and not self._reply_message_id:
+            # Восстановить ответ можно только если он ещё не сброшен —
+            # здесь текст просто возвращается, reply уже очищен
+            pass
+        self._text_edit.setFocus()
+
     def set_theme(self, palette: Palette, accent: AccentColor) -> None:
         """Обновляет тему."""
         self._palette = palette
@@ -342,12 +366,13 @@ class MessageInput(QWidget):
         self.file_attach_requested.emit()
 
     def _on_emoji_clicked(self) -> None:
-        """Показывает пикер эмодзи."""
-        pos = self._emoji_btn.mapToGlobal(
-            self._emoji_btn.rect().topLeft()
-        )
-        pos.setY(pos.y() - 430)
-        pos.setX(pos.x() - 340)
+        """Показывает пикер эмодзи над кнопкой (выровнен по правому краю)."""
+        pos = self._emoji_btn.mapToGlobal(self._emoji_btn.rect().topLeft())
+        # Позиционируем от реальных размеров пикера, а не магическими числами:
+        # низ пикера — чуть выше кнопки, правый край — по правому краю кнопки
+        picker_size = EmojiPicker.FIXED_SIZE
+        pos.setX(pos.x() + self._emoji_btn.width() - picker_size.width())
+        pos.setY(pos.y() - picker_size.height() - 8)
         self.emoji_picker_requested.emit(pos)
 
     def _show_too_long_dialog(self, text: str) -> None:

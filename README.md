@@ -1,4 +1,8 @@
-# 🏮 Lantern v2
+# 🏮 Lantern
+
+<p align="center">
+  <img src="assets/banner.svg" alt="Lantern — Encrypted LAN Messenger" width="100%"/>
+</p>
 
 [![Python CI](https://img.shields.io/github/actions/workflow/status/dimasbotyara/lantern-v2/python-app.yml?branch=main&style=for-the-badge&logo=github-actions&logoColor=white&label=Python%20CI)](https://github.com/dimasbotyara/lantern-v2/actions)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
@@ -6,89 +10,125 @@
 [![PyQt5](https://img.shields.io/badge/Qt-PyQt5-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://www.qt.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
-Lantern v2 is an encrypted LAN messenger written in Python. It includes a FastAPI-based server and a PyQt5 desktop client. The project aims to provide private, local-network chat with file transfer, stickers, polls, and WebSocket-based real-time messaging.
+**Lantern** — зашифрованный мессенджер для локальной сети на Python. Сервер на FastAPI + WebSocket, клиент на PyQt5. Приватный чат без интернета: сообщения, файлы, стикеры, опросы и реакции — всё остаётся внутри твоей сети. 🔒
 
-## Repository layout
+---
 
-- `server/` — FastAPI server, WebSocket handler, routes, storage and discovery
-- `client/` — PyQt5 desktop client
-- `requirements-all.txt` — consolidated Python dependencies
-- `requirements-client.txt`, `requirements-hosting.txt` — split dependency files
-- `LICENSE` — project license
+## ✨ Возможности
 
-## Requirements
+- 📱 **Real-time мессенджинг** — WebSocket с автореподключением и анимацией луны 🌑🌒🌕
+- 🔐 **Шифрование сообщений** — Fernet (симметричное), ключ генерируется при первом запуске и бэкапится автоматически
+- 📂 **Передача файлов** — простая загрузка (< 50 MB) и чанковая (до 5 GB), превью для изображений и видео
+- 💬 **Богатые сообщения** — markdown (`**жирный**`, `*курсив*`, `||спойлер||`), блоки кода, инлайн-код
+- ↩️ **Ответы и пересылка** — цитаты, forward с сохранением вложений
+- 😂 **Реакции** — быстрые эмодзи и расширенный пикер
+- 📊 **Опросы** — анонимные, с множественным выбором, живое обновление результатов
+- 🎨 **Стикеры** — паки из папки `storage/stickers/`, сканируются при старте
+- 🌗 **4 темы Catppuccin** — Mocha / Macchiato / Frappé / Latte + 14 акцентных цветов
+- 🔤 **Встроенные шрифты** — Inter, IBM Plex Sans, Fira Code, JetBrains Mono, Noto Color Emoji
+- 📡 **Zeroconf-обнаружение** — клиент сам находит сервер в локальной сети
+- 🖼️ **Аватары, статусы, «печатает...»**, закреплённые сообщения, тёмная тема трея
+- 🔔 **Уведомления** — системные (Windows toast / notify-send) + внутренние тосты
 
-- Python 3.10+ (project uses modern asyncio and typing features)
-- Virtual environment recommended
-- Linux desktop users: PyQt5 requires Qt plugins (client includes a runtime fix for venv installs)
+## 🗂️ Структура репозитория
 
-## Quick start
-
-1. Create and activate a virtual environment
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
+```
+lantern/
+├── 🖥️ server/          FastAPI-сервер: роуты, WebSocket, БД, шифрование
+├── 💻 client/          PyQt5-клиент: UI, сеть, темы
+├── 🎨 assets/          SVG-баннер и графика
+├── 📋 requirements-*.txt   Зависимости (all / client / hosting)
+└── ⚙️ .github/         CI (Python 3.10–3.12)
 ```
 
-2. Install dependencies
+## 🚀 Быстрый старт
+
+1. **Клонируй и создай виртуальное окружение**
+
+```bash
+git clone https://github.com/dimasbotyara/lantern.git
+cd lantern
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+```
+
+2. **Установи зависимости**
 
 ```bash
 pip install -r requirements-all.txt
 ```
 
-3. Run the server (default: 0.0.0.0:8190)
+3. **Запусти сервер** (по умолчанию `0.0.0.0:8190`)
 
 ```bash
 python server/main.py
-# or using uvicorn:
+# или через uvicorn:
 # uvicorn server.main:app --host 0.0.0.0 --port 8190 --reload
 ```
 
-4. Run the client
+4. **Запусти клиент**
 
 ```bash
 python client/main.py
 ```
 
-## Configuration
+Клиент сам найдёт сервер через Zeroconf — или введи адрес вручную (`IP:порт`). 🎉
 
-- Server config: `server/config.py` (uses pydantic-settings). Environment variables with `LANTERN_` prefix are supported and `.env` file is read.
-  - Default host: `0.0.0.0`
-  - Default port: `8190`
-  - Default DB: `sqlite+aiosqlite:///./lantern_v2.db`
-- Client config: `client/config.py` — settings are stored in `~/.lantern_v2` (server host/port, theme, tokens, download path).
+## ⚙️ Конфигурация
 
-## Features
+### Сервер (`server/config.py`)
 
-- Encrypted messages and file storage (encryption key file: `./encryption.key` by default)
-- WebSocket real-time messaging
-- JWT-based authentication for API and WebSocket
-- File uploads with chunked transfer and periodic storage cleanup
-- Zeroconf service discovery for LAN auto-discovery
-- Sticker packs & thumbnails
-- Themes and system notifications for desktop client
+Все параметры можно переопределить переменными окружения с префиксом `LANTERN_` или через `.env`:
 
-## Development
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `LANTERN_HOST` | `0.0.0.0` | Адрес привязки |
+| `LANTERN_PORT` | `8190` | Порт |
+| `LANTERN_DATABASE_URL` | `sqlite+aiosqlite:///./lantern_v2.db` | БД |
+| `LANTERN_JWT_SECRET_KEY` | *автогенерация* | Секрет JWT (иначе создаётся в `.jwt_secret`) |
+| `LANTERN_MAX_FILE_SIZE` | 5 GB | Лимит файла |
 
-- Use the virtualenv and install `requirements-all.txt`.
-- Run server locally and connect the client to `localhost:8190`.
-- Tests / linters: none included by default — run targeted checks if you add them.
+> ⚠️ **Не потеряй** `encryption.key` — без него зашифрованные сообщения не читаются. Бэкап `encryption.key.backup` создаётся автоматически, но лучше скопировать ключ в надёжное место.
 
-## Troubleshooting
+### Клиент (`client/config.py`)
 
-- PyQt5 on some Linux systems may require additional system packages (xcb, libxkbcommon, etc.). The client includes a Qt plugin path fix to prefer venv-provided Qt plugins.
-- If the server fails to bind, check `LANTERN_HOST` / `LANTERN_PORT` environment variables or `.env` file.
-- Database is SQLite by default; change `database_url` in `server/config.py` to use other DBs.
+Настройки хранятся в `~/.lantern_v2/`: адрес сервера, токены (файл с правами `0600`), тема, путь загрузок. Меняются через интерфейс: тема, шрифты, статус-текст, аватар, поведение Enter.
 
-## Contributing
+## 🔒 Как работает шифрование
 
-Contributions welcome. Open an issue or submit a PR with a clear description and test steps.
+- **Сообщения и опросы** шифруются Fernet на сервере перед записью в БД и расшифровываются при отдаче клиенту
+- **Ключ** генерируется один раз при первом запуске → `encryption.key` + `.backup`
+- Если ключ потерян, а БД существует — сервер **откажется стартовать**, чтобы не молча сломать историю
+- **Файлы** на диске лежат под случайными UUID-именами (без шифрования содержимого)
 
-## License
+## 🧪 Разработка
 
-See the `LICENSE` file in the repository root.
+```bash
+pip install -r requirements-all.txt
+pytest                 # тесты (если есть)
+python server/main.py  # запуск сервера
+```
 
-## Author
+- Подключение клиента к локальному серверу: `localhost:8190`
+- Логи WebSocket-подключений и очистки файлов — в stdout сервера
+- CI: GitHub Actions прогоняет тесты на Python 3.10 / 3.11 / 3.12
 
-Made by dimasbotyara
+## 🛠️ Troubleshooting
+
+- **PyQt5 не стартует на Linux** — нужны системные пакеты (`xcb`, `libxkbcommon` и др.). Клиент сам выставляет `QT_PLUGIN_PATH` на плагины из venv, но системные библиотеки никто не отменял
+- **Сервер не биндится** — проверь `LANTERN_HOST` / `LANTERN_PORT` и `.env`
+- **«КЛЮЧ ШИФРОВАНИЯ ПОТЕРЯН»** — верни `encryption.key` или удали БД для чистого старта (сообщения восстановить нельзя)
+- **Zeroconf не находит сервер** — некоторые Wi-Fi роутеры режут mDNS; подключись вручную по IP
+- **ffmpeg** — нужен для превью видео; без него просто не будет миниатюр
+
+## 🤝 Contributing
+
+Пулл-реквесты приветствуются! Опиши, что и зачем меняешь, и приложи шаги для проверки.
+
+## 📄 License
+
+MIT — см. [LICENSE](LICENSE).
+
+---
+
+<p align="center">Made with 🏮 by <b>dimasbotyara</b></p>

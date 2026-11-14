@@ -3,6 +3,7 @@ Lantern v2 — Server Configuration
 Централизованная конфигурация сервера.
 """
 
+import secrets
 from pathlib import Path
 from pydantic_settings import BaseSettings
 from pydantic import Field
@@ -68,3 +69,26 @@ class ServerConfig(BaseSettings):
 
 # Глобальный экземпляр конфигурации
 config = ServerConfig()
+
+# === JWT-секрет ===
+# Дефолтный секрет известен всем, кто видел репозиторий — с ним можно
+# подделать токен любого пользователя. Поэтому при первом запуске
+# генерируем случайный секрет и сохраняем в .jwt_secret (рядом с ключом
+# шифрования). Явно заданный LANTERN_JWT_SECRET_KEY не трогаем.
+_INSECURE_DEFAULT_SECRET = "lantern-v2-super-secret-key-change-me"
+
+if config.jwt_secret_key == _INSECURE_DEFAULT_SECRET:
+    _secret_file = Path(".jwt_secret")
+    try:
+        if _secret_file.exists():
+            _stored = _secret_file.read_text().strip()
+            if _stored:
+                config.jwt_secret_key = _stored
+        else:
+            _generated = secrets.token_urlsafe(48)
+            _secret_file.write_text(_generated)
+            config.jwt_secret_key = _generated
+            print("[Config] 🔑 Сгенерирован JWT-секрет: .jwt_secret (не теряйте его!)")
+    except OSError as e:
+        print(f"[Config] ⚠️  Не удалось сохранить JWT-секрет ({e}), "
+              f"используется ДЕФОЛТНЫЙ — задайте LANTERN_JWT_SECRET_KEY!")

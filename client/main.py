@@ -54,6 +54,7 @@ from client.ui.new_chat_dialog import NewChatDialog
 from client.ui.components.emoji_picker import EmojiPicker
 from client.ui.components.connection_bar import ConnectionBar
 from client.ui.components.notification import ToastNotification, send_system_notification
+from client.ui.components.avatar import set_avatar_theme
 
 
 class MainWindow(QMainWindow):
@@ -201,13 +202,11 @@ class MainWindow(QMainWindow):
         header_layout.addStretch()
 
         # Header buttons
-        search_btn = self._header_button("🔍", "Поиск")
-        pin_btn = self._header_button("📌", "Закреплённые")
+        # (кнопки поиска и закрепов убраны — они были декоративными:
+        #  ни к чему не подключались и ничего не делали)
         poll_btn = self._header_button("📊", "Создать опрос")
         poll_btn.clicked.connect(self._on_create_poll)
 
-        header_layout.addWidget(search_btn)
-        header_layout.addWidget(pin_btn)
         header_layout.addWidget(poll_btn)
 
         active_layout.addWidget(self._chat_header)
@@ -384,6 +383,7 @@ class MainWindow(QMainWindow):
     # ========================
 
     def _apply_theme(self) -> None:
+        set_avatar_theme(self._palette.crust)
         qss = generate_stylesheet(
             self._palette.name,
             self._accent.name,
@@ -414,8 +414,15 @@ class MainWindow(QMainWindow):
             on_status_change=self._ws_on_status_change,
             on_poll_update=self._ws_on_poll_update,
             on_pin_update=self._ws_on_pin_update,
+            on_user_update=self._ws_on_user_update,
             on_error=self._ws_on_error,
         ))
+
+        # Прогресс передач файлов → toast-уведомления
+        file_transfer_manager.set_callbacks(
+            on_complete=self._transfer_on_complete,
+            on_error=self._transfer_on_error,
+        )
 
     def _ws_on_connected(self): self._connection_bar.hide_bar()
     def _ws_on_disconnected(self): pass
@@ -455,13 +462,31 @@ class MainWindow(QMainWindow):
             self._chat_view.append_message(data)
         # Обновляем sidebar
         self._update_chat_in_sidebar(chat_id, data)
-        # Уведомление
+        # Уведомление (если включены в настройках)
         author = data.get("author", {})
+        if not self._config.notifications.enabled:
+            return
         if author.get("id") != (self._current_user or {}).get("id"):
             if chat_id != self._current_chat_id or not self.isActiveWindow():
                 name = author.get("display_name", "")
-                content = data.get("content", "Новое сообщение")
-                send_system_notification(f"💬 {name}", content[:100])
+                preview = self._message_preview_for_notification(data)
+                if not self._config.notifications.show_preview:
+                    preview = "Новое сообщение"
+                send_system_notification(f"💬 {name}", preview[:100])
+
+    @staticmethod
+    def _message_preview_for_notification(data: dict) -> str:
+        """Человекочитаемое превью сообщения для уведомления."""
+        msg_type = data.get("message_type", "text")
+        content = data.get("content") or ""
+        if msg_type == "sticker":
+            return "🎨 Стикер"
+        if msg_type == "poll":
+            return "📊 Опрос"
+        if msg_type == "file":
+            file_att = data.get("file_attachment") or {}
+            return f"📎 {file_att.get('original_filename', 'Файл')}"
+        return content or "Новое сообщение"
 
     def _ws_on_message_edited(self, data: dict):
         if data.get("chat_id") == self._current_chat_id:
@@ -476,19 +501,53 @@ class MainWindow(QMainWindow):
             self._chat_view.update_reactions(data["message_id"], data.get("reactions", []))
 
     def _ws_on_typing(self, data: dict):
-        if data.get("chat_id") == self._current_chat_id:
-            name = data.get("display_name", "")
-            if data.get("is_typing"):
-                self._typing_label.setText(f"  ✏️ {name} печатает...")
-                self._typing_label.setVisible(True)
-            else:
-                self._typing_label.setVisible(False)
+        if data.get("chat_id") != self._current_chat_id:
+            return
+        if not self._config.chat.show_typing_indicator:
+            return
+
+        name = data.get("display_name", "")
+        if data.get("is_typing"):
+            self._typing_label.setText(f"  ✏️ {name} печатает...")
+            self._typing_label.setVisible(True)
+        else:
+            self._typing_label.setVisible(False)
 
     def _ws_on_status_change(self, data: dict):
         user_id = data.get("user_id")
         status = data.get("status")
         if user_id and status:
             self._sidebar.update_user_status(user_id, status)
+            # Обновляем кэш пользователей (для NewChatDialog и т.п.)
+            for user in self._all_users:
+                if user.get("id") == user_id:
+                    user["status"] = status
+                    break
+
+    def _ws_on_user_update(self, data: dict):
+        """Обновление профиля пользователя (ник, аватар, статус-текст)."""
+        user_id = data.get("id")
+        if not user_id:
+            return
+
+        # Свой профиль
+        if (self._current_user or {}).get("id") == user_id:
+            self._current_user.update(data)
+            self._sidebar.set_current_user(self._current_user)
+            return
+
+        # Кэш всех пользователей
+        for i, user in enumerate(self._all_users):
+            if user.get("id") == user_id:
+                self._all_users[i].update(data)
+                break
+
+        # Чаты в сайдбаре (имя direct-чата и аватар собеседника)
+        for chat in self._chats:
+            for member in chat.get("members", []):
+                if member.get("id") == user_id:
+                    member.update(data)
+        self._sidebar.set_chats(self._chats)
 
     def _ws_on_poll_update(self, data: dict):
         if data.get("chat_id") == self._current_chat_id:
@@ -505,6 +564,26 @@ class MainWindow(QMainWindow):
 
     def _ws_on_error(self, data: dict):
         print(f"[WS Error] {data.get('message', '')}")
+
+    # ========================
+    # File Transfer Callbacks
+    # ========================
+
+    def _transfer_on_complete(self, transfer) -> None:
+        """Завершена передача файла — показываем toast."""
+        ToastNotification(
+            "📤 Отправка" if transfer.is_upload else "📥 Загрузка",
+            transfer.file_name,
+            emoji="✅",
+        ).show_animated()
+
+    def _transfer_on_error(self, transfer) -> None:
+        """Ошибка передачи файла — показываем toast."""
+        ToastNotification(
+            "Ошибка передачи",
+            f"{transfer.file_name}: {transfer.error or 'неизвестная ошибка'}",
+            emoji="❌",
+        ).show_animated()
 
     # ========================
     # Auto Connect
@@ -605,6 +684,9 @@ class MainWindow(QMainWindow):
         if token:
             await ws_client.connect(host, port, token)
 
+        # Применяем сохранённые настройки чата
+        self._message_input.set_enter_sends(self._config.chat.enter_sends_message)
+
         self._stack.setCurrentIndex(1)
         self._chat_stack.setCurrentIndex(0)  # Empty state
 
@@ -667,10 +749,18 @@ class MainWindow(QMainWindow):
     async def _do_send(self, content: str, reply_to_id: str) -> None:
         if not self._current_chat_id:
             return
-        await ws_client.send_message(
+        sent = await ws_client.send_message(
             self._current_chat_id, content,
             reply_to_id if reply_to_id else None,
         )
+        if not sent:
+            # Сообщение не ушло — не теряем его молча:
+            # возвращаем текст в поле ввода и показываем ошибку
+            self._message_input.restore_text(content, reply_to_id)
+            send_system_notification(
+                "⚠️ Lantern",
+                "Сообщение не отправлено — нет соединения с сервером",
+            )
 
     def _on_edit_submit(self, message_id: str, new_content: str) -> None:
         asyncio.ensure_future(ws_client.edit_message(message_id, new_content))
@@ -715,7 +805,7 @@ class MainWindow(QMainWindow):
         dialog.exec_()
 
     def _on_typing(self) -> None:
-        if self._current_chat_id:
+        if self._current_chat_id and self._config.chat.show_typing_indicator:
             asyncio.ensure_future(ws_client.send_typing(self._current_chat_id))
 
     def _on_message_visible(self, message_id: str) -> None:
@@ -754,7 +844,7 @@ class MainWindow(QMainWindow):
 
         # Если reply_to_id не передан явно — берём из текущего состояния
         if reply_to_id is None:
-            reply_to_id = self._message_input._reply_message_id
+            reply_to_id = self._message_input.reply_message_id or None
 
         transfer = await file_transfer_manager.upload_file(
             self._current_chat_id, path, reply_to_id,
@@ -815,9 +905,12 @@ class MainWindow(QMainWindow):
             self._palette, self._accent, self._current_user, self._config, self,
         )
         dialog.theme_changed.connect(self._on_theme_changed)
+        dialog.fonts_changed.connect(self._on_fonts_changed)
         dialog.profile_updated.connect(self._on_profile_updated)
         dialog.avatar_changed.connect(self._on_avatar_changed)
         dialog.download_path_changed.connect(self._on_download_path_changed)
+        dialog.chat_settings_changed.connect(self._on_chat_settings_changed)
+        dialog.notification_settings_changed.connect(self._on_notification_settings_changed)
         dialog.exec_()
 
     def _on_theme_changed(self, palette_name: str, accent_name: str) -> None:
@@ -830,6 +923,47 @@ class MainWindow(QMainWindow):
         self._chat_view.set_theme(self._palette, self._accent)
         self._sidebar.set_theme(self._palette, self._accent)
         self._message_input.set_theme(self._palette, self._accent)
+
+    def _on_fonts_changed(self, fonts: dict) -> None:
+        """Применяет настройки шрифтов и сохраняет их в конфиг."""
+        ui_font = fonts.get("ui_font")
+        ui_font_size = fonts.get("ui_font_size")
+        code_font = fonts.get("code_font")
+        code_font_size = fonts.get("code_font_size")
+
+        if ui_font:
+            self._config.theme.ui_font = ui_font
+        if ui_font_size:
+            self._config.theme.ui_font_size = ui_font_size
+        if code_font:
+            self._config.theme.code_font = code_font
+        if code_font_size:
+            self._config.theme.code_font_size = code_font_size
+
+        self._config.save()
+        self._apply_theme()  # Перегенерирует QSS с новыми шрифтами
+
+    def _on_chat_settings_changed(self, settings: dict) -> None:
+        """Применяет настройки чата (Enter, таймстемпы, typing)."""
+        chat = self._config.chat
+        chat.enter_sends_message = settings.get("enter_sends", True)
+        chat.show_timestamps = settings.get("show_timestamps", True)
+        chat.show_typing_indicator = settings.get("show_typing", True)
+        self._config.save()
+
+        # Enter → отправка
+        self._message_input.set_enter_sends(chat.enter_sends_message)
+
+        # Индикатор «печатает...»
+        self._typing_label.setVisible(False if not chat.show_typing_indicator else self._typing_label.isVisible())
+
+    def _on_notification_settings_changed(self, settings: dict) -> None:
+        """Сохраняет настройки уведомлений (учитываются при показе)."""
+        notifications = self._config.notifications
+        notifications.enabled = settings.get("enabled", True)
+        notifications.sound_enabled = settings.get("sound", True)
+        notifications.show_preview = settings.get("preview", True)
+        self._config.save()
 
     def _on_profile_updated(self, data: dict) -> None:
         asyncio.ensure_future(api_client.update_profile(**data))

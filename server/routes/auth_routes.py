@@ -10,6 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.database import (
@@ -23,6 +24,7 @@ from server.auth import (
     hash_password, verify_password, create_access_token, get_current_user
 )
 from server.config import config
+from server.websocket.manager import connection_manager
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -73,7 +75,16 @@ async def register(
         )
         session.add(membership)
 
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Гонка: между проверкой уникальности и коммитом кто-то
+        # успел зарегистрировать тот же логин
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Пользователь с таким логином уже существует"
+        )
 
     # Генерируем токен
     token = create_access_token(user.id, user.username)
@@ -168,7 +179,7 @@ async def update_profile(
     await session.commit()
     await session.refresh(current_user)
 
-    return UserResponse(
+    response = UserResponse(
         id=current_user.id,
         username=current_user.username,
         display_name=current_user.display_name,
@@ -178,6 +189,15 @@ async def update_profile(
         custom_status_text=current_user.custom_status_text,
         last_seen=current_user.last_seen,
     )
+
+    # Транслируем обновление профиля, чтобы у других клиентов
+    # обновились ники/статусы без перезахода
+    await connection_manager.broadcast_to_all(
+        event="user_update",
+        data=response.model_dump(mode="json"),
+    )
+
+    return response
 
 
 @router.post("/me/avatar", response_model=UserResponse)

@@ -330,14 +330,6 @@ class MessageDelegate(QStyledItemDelegate):
             elif seg["type"] == "text":
                 if seg["content"].strip():
                     total_height += self._measure_text_segment(seg["content"], max_width)
-            elif seg["type"] == "inline_code":
-                # Инлайн-код — часть текста, рисуем как обычный текст
-                # (Fira Code без фона — пока отложим, чтобы не ломать HTML)
-                current_y = self._paint_text_segment(
-                    painter, x, current_y, max_width,
-                    seg["content"],
-                    msg_id,
-                )
 
         return total_height
 
@@ -689,11 +681,11 @@ class MessageDelegate(QStyledItemDelegate):
         size = self.AVATAR_SIZE
         rect = QRectF(x, y, size, size)
 
-        # Круглый чёрный фон
+        # Круглый фон — цвет crust текущей темы (не хардкод моха!)
         path = QPainterPath()
         path.addEllipse(rect)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#11111b"))
+        painter.setBrush(self._color_base)
         painter.drawPath(path)
 
         # Буква
@@ -1293,10 +1285,10 @@ class MessageDelegate(QStyledItemDelegate):
         painter.setFont(self._font_timestamp)
         painter.setPen(self._color_timestamp)
 
-        alignment = Qt.AlignRight if is_own else Qt.AlignRight
+        # Время всегда у нижнего правого края пузырька (как в Telegram)
         painter.drawText(
             QRectF(x, y, max_width, 16),
-            alignment | Qt.AlignVCenter,
+            Qt.AlignRight | Qt.AlignVCenter,
             full_text,
         )
 
@@ -1459,11 +1451,14 @@ class MessageDelegate(QStyledItemDelegate):
         text = re.sub(r'\*(.+?)\*', r'<i>\1</i>', text)
         text = re.sub(r'__(.+?)__', r'<u>\1</u>', text)
         text = re.sub(r'~~(.+?)~~', r'<s>\1</s>', text)
+        # Спойлер: подложка поверх текста. QTextDocument не умеет
+        # «показать по клику», поэтому ранее текст рисовался цветом
+        # фона и был непрочитаем навсегда — теперь читается.
         text = re.sub(
             r'\|\|(.+?)\|\|',
             lambda m: (
-                f'<span style="background-color: {self._palette.surface2}; '
-                f'color: {self._palette.surface2}; '
+                f'<span style="background-color: {self._palette.surface1}; '
+                f'color: {self._palette.text}; '
                 f'border-radius: 4px; padding: 0 4px;">{m.group(1)}</span>'
             ),
             text,

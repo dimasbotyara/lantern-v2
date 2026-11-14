@@ -144,6 +144,12 @@ class WebSocketClient:
         self._should_reconnect = True
         self._state = WSState.CONNECTING
 
+        # Останавливаем старый receive loop, если он ещё жив
+        # (иначе при повторном connect() их два и сообщения дублируются)
+        if self._receive_task and not self._receive_task.done():
+            self._receive_task.cancel()
+            self._receive_task = None
+
         success = await self._do_connect()
 
         if success:

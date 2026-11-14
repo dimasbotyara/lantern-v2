@@ -94,11 +94,14 @@ class ConnectionManager:
         print(f"[WS] {user.username} подключился "
               f"(устройств: {devices_count})")
 
-        # Обновляем статус в БД (только если это первое устройство)
+        # Обновляем статус в БД (только если это первое устройство).
+        # Статус "невидимка" не перезаписываем — иначе режим невидимки
+        # слетал при каждом переподключении.
         if devices_count == 1:
-            await self._update_user_status(user.id, UserStatus.ONLINE)
+            if user.status != UserStatus.INVISIBLE.value:
+                await self._update_user_status(user.id, UserStatus.ONLINE)
+                await self.broadcast_status_change(user.id, UserStatus.ONLINE.value)
             await self._load_user_chats(user.id)
-            await self.broadcast_status_change(user.id, UserStatus.ONLINE.value)
 
         return connected_user
 
@@ -346,11 +349,27 @@ class ConnectionManager:
         self._typing_timers.pop((chat_id, user_id), None)
 
     async def stop_typing(self, chat_id: str, user_id: str) -> None:
-        """Принудительно сбрасывает индикатор печати."""
+        """Принудительно сбрасывает индикатор печати.
+
+        ВАЖНО: не только отменяет таймер, но и рассылает is_typing=False.
+        Без этого другие клиенты видят "печатает..." до 5 секунд после
+        того, как сообщение уже отправлено.
+        """
         key = (chat_id, user_id)
         task = self._typing_timers.pop(key, None)
         if task and not task.done():
             task.cancel()
+
+        await self.send_to_chat(
+            chat_id=chat_id,
+            event="typing",
+            data={
+                "chat_id": chat_id,
+                "user_id": user_id,
+                "is_typing": False,
+            },
+            exclude_user_id=user_id,
+        )
 
     # ========================
     # Status Management

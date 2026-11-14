@@ -486,11 +486,23 @@ class ReadState(Base):
 # Engine & Session
 # ========================
 
+from sqlalchemy import event
+
 engine = create_async_engine(
     config.database_url,
     echo=False,
     pool_pre_ping=True,
 )
+
+
+@event.listens_for(engine.sync_engine, "connect")
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    """Включает foreign keys для SQLite — без этого все ondelete=CASCADE
+    в схеме не работают на уровне БД (илиphaned rows при прямых delete())."""
+    if config.database_url.startswith("sqlite"):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 async_session_factory = async_sessionmaker(
     engine,

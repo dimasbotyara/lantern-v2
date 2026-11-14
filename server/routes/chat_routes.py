@@ -273,16 +273,26 @@ async def get_messages(
         )
     )
 
-    # Пагинация: если передан before, загружаем сообщения до него
+    # Пагинация: если передан before, загружаем сообщения до него.
+    # Тайбрейк по id — сообщения с одинаковым created_at (серийная
+    # пересылка) не должны теряться между страницами.
     if before:
         before_msg = await session.execute(
             select(Message.created_at).where(Message.id == before)
         )
         before_row = before_msg.first()
         if before_row:
-            query = query.where(Message.created_at < before_row[0])
+            query = query.where(
+                or_(
+                    Message.created_at < before_row[0],
+                    and_(
+                        Message.created_at == before_row[0],
+                        Message.id < before,
+                    ),
+                )
+            )
 
-    query = query.order_by(desc(Message.created_at)).limit(limit)
+    query = query.order_by(desc(Message.created_at), desc(Message.id)).limit(limit)
 
     result = await session.execute(query)
     messages = result.scalars().all()
@@ -469,6 +479,12 @@ async def mark_chat_read(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Отметить все сообщения в чате как прочитанные."""
+    # Отмечать прочитанным может только участник чата — иначе можно
+    # было писать ReadState в чужие чаты (или несуществующие → 500)
+    is_member = await _check_membership(session, chat_id, current_user.id)
+    if not is_member:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Вы не участник этого чата")
+
     # Получаем последнее сообщение
     last_msg_result = await session.execute(
         select(Message)
@@ -656,7 +672,11 @@ async def _build_full_message_response(
     reply_info = None
     if message.reply_to_id:
         reply_result = await session.execute(
-            select(Message).where(Message.id == message.reply_to_id)
+            select(Message).where(
+                Message.id == message.reply_to_id,
+                # Цитировать можно только сообщение из того же чата
+                Message.chat_id == message.chat_id,
+            )
         )
         reply_msg = reply_result.scalar_one_or_none()
         if reply_msg:

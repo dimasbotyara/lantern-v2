@@ -97,11 +97,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS (для локальной разработки)
+# CORS (для локальной разработки).
+# Авторизация идёт через Bearer-заголовки, куки не используем,
+# поэтому allow_credentials=False (комбинация "*" + credentials запрещена
+# спецификацией CORS).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

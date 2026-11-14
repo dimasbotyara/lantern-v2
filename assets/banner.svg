@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="Lantern — Encrypted LAN Messenger">
+  <defs>
+    <!-- Фон: Catppuccin Mocha base → mantle → crust -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e1e2e"/>
+      <stop offset="0.55" stop-color="#181825"/>
+      <stop offset="1" stop-color="#11111b"/>
+    </linearGradient>
+
+    <!-- Свечение вокруг фонаря -->
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f5c2e7" stop-opacity="0.35"/>
+      <stop offset="0.45" stop-color="#cba6f7" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#cba6f7" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Корпус фонаря -->
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f5c2e7" stop-opacity="0.30"/>
+      <stop offset="0.55" stop-color="#cba6f7" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ba6ff7" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- Пламя внутри -->
+    <radialGradient id="flame" cx="0.5" cy="0.55" r="0.6">
+      <stop offset="0" stop-color="#fff3c4"/>
+      <stop offset="0.45" stop-color="#f9e2af"/>
+      <stop offset="0.8" stop-color="#fab387"/>
+      <stop offset="1" stop-color="#fab387" stop-opacity="0.15"/>
+    </radialGradient>
+
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#cba6f7"/>
+      <stop offset="1" stop-color="#89b4fa"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Подложка -->
+  <rect width="1280" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1280" height="320" rx="24" fill="none" stroke="#313244" stroke-width="1.5"/>
+
+  <!-- Звёздная пыль -->
+  <g fill="#cdd6f4">
+    <circle cx="980" cy="70" r="1.6" opacity="0.35"/>
+    <circle cx="1060" cy="150" r="1.2" opacity="0.25"/>
+    <circle cx="1140" cy="90" r="1.8" opacity="0.3"/>
+    <circle cx="1190" cy="210" r="1.3" opacity="0.25"/>
+    <circle cx="900" cy="240" r="1.4" opacity="0.2"/>
+    <circle cx="1010" cy="250" r="1.1" opacity="0.3"/>
+    <circle cx="1240" cy="120" r="1.5" opacity="0.2"/>
+    <circle cx="860" cy="130" r="1.2" opacity="0.22"/>
+  </g>
+
+  <!-- Свечение -->
+  <circle cx="230" cy="160" r="150" fill="url(#glow)"/>
+
+  <!-- Фонарик -->
+  <g>
+    <!-- Подвес -->
+    <path d="M 230 58 q 0 -18 18 -18" fill="none" stroke="#9399b2" stroke-width="4" stroke-linecap="round"/>
+    <!-- Верхняя крышка -->
+    <rect x="196" y="52" width="68" height="20" rx="9" fill="url(#cap)"/>
+    <!-- Корпус -->
+    <rect x="176" y="76" width="108" height="156" rx="46" fill="url(#body)" stroke="#cba6f7" stroke-width="3.5"/>
+    <!-- Рёбра корпуса -->
+    <path d="M 208 84 q -8 74 4 140" fill="none" stroke="#cba6f7" stroke-opacity="0.45" stroke-width="2.5"/>
+    <path d="M 252 84 q 8 74 -4 140" fill="none" stroke="#cba6f7" stroke-opacity="0.45" stroke-width="2.5"/>
+    <!-- Пламя -->
+    <ellipse cx="230" cy="158" rx="30" ry="42" fill="url(#flame)"/>
+    <ellipse cx="230" cy="170" rx="14" ry="20" fill="#f9e2af" opacity="0.85"/>
+    <!-- Нижняя крышка -->
+    <rect x="200" y="236" width="60" height="18" rx="8" fill="url(#cap)"/>
+    <!-- Кисточка -->
+    <path d="M 230 254 v 14" stroke="#cba6f7" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="230" cy="272" r="4.5" fill="#f5c2e7"/>
+  </g>
+
+  <!-- Текст -->
+  <text x="360" y="168" font-family="Segoe UI, Ubuntu, Noto Sans, sans-serif" font-size="96" font-weight="700" fill="#cdd6f4" letter-spacing="1">Lantern<tspan fill="#cba6f7">.</tspan></text>
+  <text x="368" y="226" font-family="Segoe UI, Ubuntu, Noto Sans, sans-serif" font-size="32" font-weight="500" fill="#a6adc8" letter-spacing="4">ENCRYPTED LAN MESSENGER</text>
+
+  <!-- Плашки фич -->
+  <g font-family="Segoe UI, Ubuntu, Noto Sans, sans-serif" font-size="19" font-weight="600">
+    <rect x="368" y="252" width="118" height="34" rx="17" fill="#cba6f7" fill-opacity="0.14" stroke="#cba6f7" stroke-opacity="0.55"/>
+    <text x="427" y="274" fill="#cba6f7" text-anchor="middle">PyQt5</text>
+
+    <rect x="498" y="252" width="130" height="34" rx="17" fill="#89b4fa" fill-opacity="0.14" stroke="#89b4fa" stroke-opacity="0.55"/>
+    <text x="563" y="274" fill="#89b4fa" text-anchor="middle">FastAPI</text>
+
+    <rect x="640" y="252" width="130" height="34" rx="17" fill="#a6e3a1" fill-opacity="0.14" stroke="#a6e3a1" stroke-opacity="0.55"/>
+    <text x="705" y="274" fill="#a6e3a1" text-anchor="middle">WebSocket</text>
+  </g>
+</svg>

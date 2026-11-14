@@ -5,7 +5,25 @@ Lantern v2 — Client Helper Utilities
 
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
+
+
+def _parse_utc(value: Union[str, datetime]) -> datetime:
+    """
+    Парсит ISO-строку/ datetime в aware-UTC.
+
+    SQLite молча отбрасывает tzinfo, поэтому сервер часто отдаёт
+    naive-строки. Наивное время — это UTC сервера, а не локальное время:
+    если не проставить tzinfo, все времена сдвигаются на часовой пояс
+    клиента.
+    """
+    if isinstance(value, str):
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
+        dt = value
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 def format_file_size(size_bytes: int) -> str:
@@ -61,13 +79,7 @@ def format_timestamp(iso_string: Optional[str], show_date: bool = False) -> str:
         return ""
 
     try:
-        if isinstance(iso_string, str):
-            dt = datetime.fromisoformat(iso_string.replace("Z", "+00:00"))
-        else:
-            dt = iso_string
-
-        # Конвертируем в локальное время
-        local_dt = dt.astimezone(tz=None)
+        local_dt = _parse_utc(iso_string).astimezone(tz=None)
 
         if not show_date:
             return local_dt.strftime("%H:%M")
@@ -100,12 +112,7 @@ def format_date_separator(iso_string: Optional[str]) -> str:
         return ""
 
     try:
-        if isinstance(iso_string, str):
-            dt = datetime.fromisoformat(iso_string.replace("Z", "+00:00"))
-        else:
-            dt = iso_string
-
-        local_dt = dt.astimezone(tz=None)
+        local_dt = _parse_utc(iso_string).astimezone(tz=None)
         now = datetime.now().astimezone(tz=None)
         today = now.date()
         msg_date = local_dt.date()
@@ -142,11 +149,7 @@ def format_last_seen(iso_string: Optional[str]) -> str:
         return "неизвестно"
 
     try:
-        if isinstance(iso_string, str):
-            dt = datetime.fromisoformat(iso_string.replace("Z", "+00:00"))
-        else:
-            dt = iso_string
-
+        dt = _parse_utc(iso_string)
         now = datetime.now(timezone.utc)
         diff = now - dt
 

@@ -4,6 +4,7 @@ Lantern v2 — Client Configuration
 """
 
 import json
+import os
 from pathlib import Path
 from dataclasses import dataclass, field, asdict
 from typing import Optional
@@ -13,6 +14,15 @@ CONFIG_DIR = Path.home() / ".lantern_v2"
 CONFIG_FILE = CONFIG_DIR / "client_config.json"
 TOKENS_FILE = CONFIG_DIR / "auth_tokens.json"
 EMOJI_CACHE_DIR = CONFIG_DIR / "emoji_cache"
+
+
+def _write_private(path: Path, data: str) -> None:
+    """Пишет файл с правами 0600 — JWT-токены не должны читаться другими
+    пользователями системы."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(data)
 
 
 @dataclass
@@ -129,9 +139,13 @@ class AuthTokenStorage:
                 self._tokens = {}
 
     def _save(self) -> None:
-        """Сохраняет токены в файл."""
-        with open(TOKENS_FILE, "w", encoding="utf-8") as f:
-            json.dump(self._tokens, f, indent=2)
+        """Сохраняет токены в файл (0600)."""
+        try:
+            _write_private(TOKENS_FILE, json.dumps(self._tokens, indent=2))
+            # Если файл уже существовал со свободными правами — ужесточаем
+            os.chmod(TOKENS_FILE, 0o600)
+        except OSError as e:
+            print(f"[Auth] Не удалось сохранить токены: {e}")
 
     def get_token(self, server_address: str) -> Optional[str]:
         """Получает токен для указанного сервера."""

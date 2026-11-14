@@ -5,6 +5,9 @@
 *encryption.key
 *encryption.key.backup
 
+# Сгенерированный JWT-секрет (server/config.py создаёт его при первом запуске)
+.jwt_secret
+
 # Локальные файлы окружения с токенами и паролями (если появятся в будущем)
 .env
 .env.*

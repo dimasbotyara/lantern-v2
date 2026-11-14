@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtGui import QFont, QColor, QPixmap
 from PyQt5.QtCore import Qt, pyqtSignal, QSize
 
-from client.ui.components.avatar import AvatarWidget
+from client.ui.components.avatar import AvatarWidget, load_server_avatar
 from client.themes.catppuccin import (
     Palette, AccentColor, PALETTES, get_palette
 )
@@ -126,6 +126,9 @@ class SettingsDialog(QDialog):
         display_name = self._current_user.get("display_name", "?")
         nick_color = self._current_user.get("nick_color", self._accent.hex)
         self._avatar_widget.set_initials(display_name, nick_color)
+        # Показываем загруженный аватар, если он есть
+        if self._current_user.get("avatar_path"):
+            load_server_avatar(self._avatar_widget, self._current_user.get("id", ""))
         avatar_row.addWidget(self._avatar_widget)
 
         avatar_btns = QVBoxLayout()
@@ -136,11 +139,6 @@ class SettingsDialog(QDialog):
         upload_btn.setCursor(Qt.PointingHandCursor)
         upload_btn.clicked.connect(self._on_upload_avatar)
         avatar_btns.addWidget(upload_btn)
-
-        remove_btn = QPushButton("🗑️ Удалить")
-        remove_btn.setObjectName("ghostButton")
-        remove_btn.setCursor(Qt.PointingHandCursor)
-        avatar_btns.addWidget(remove_btn)
 
         avatar_btns.addStretch()
         avatar_row.addLayout(avatar_btns)
@@ -165,12 +163,14 @@ class SettingsDialog(QDialog):
         self._nick_color_buttons: list[QPushButton] = []
         current_nick_color = self._current_user.get("nick_color", "#cba6f7")
 
+        # Цвет ника берём из палитры текущей темы
         for i, name in enumerate(self.ACCENT_NAMES):
             color_hex = getattr(self._palette, name)
             btn = QPushButton()
             btn.setFixedSize(36, 36)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setToolTip(name)
+            btn.setProperty("color_hex", color_hex)  # цвет храним в свойстве
             is_selected = color_hex.lower() == current_nick_color.lower()
             self._style_color_btn(btn, color_hex, is_selected)
             btn.clicked.connect(lambda c, h=color_hex, b=btn: self._on_nick_color_selected(h, b))
@@ -354,7 +354,9 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._section_title("ВВОД СООБЩЕНИЙ"))
 
         self._enter_sends_check = QCheckBox("Enter отправляет сообщение")
-        self._enter_sends_check.setChecked(True)
+        self._enter_sends_check.setChecked(
+            self._config.chat.enter_sends_message if self._config else True
+        )
         layout.addWidget(self._enter_sends_check)
 
         hint = QLabel("Если включено: Enter = отправить, Shift+Enter = новая строка")
@@ -365,11 +367,15 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._section_title("ОТОБРАЖЕНИЕ"))
 
         self._show_timestamps_check = QCheckBox("Показывать время сообщений")
-        self._show_timestamps_check.setChecked(True)
+        self._show_timestamps_check.setChecked(
+            self._config.chat.show_timestamps if self._config else True
+        )
         layout.addWidget(self._show_timestamps_check)
 
         self._typing_indicator_check = QCheckBox("Показывать индикатор «печатает...»")
-        self._typing_indicator_check.setChecked(True)
+        self._typing_indicator_check.setChecked(
+            self._config.chat.show_typing_indicator if self._config else True
+        )
         layout.addWidget(self._typing_indicator_check)
 
         layout.addStretch()
@@ -392,16 +398,18 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(self._section_title("УВЕДОМЛЕНИЯ"))
 
+        notif = self._config.notifications if self._config else None
+
         self._notif_enabled_check = QCheckBox("Включить уведомления")
-        self._notif_enabled_check.setChecked(True)
+        self._notif_enabled_check.setChecked(notif.enabled if notif else True)
         layout.addWidget(self._notif_enabled_check)
 
         self._notif_sound_check = QCheckBox("Звук уведомлений")
-        self._notif_sound_check.setChecked(True)
+        self._notif_sound_check.setChecked(notif.sound_enabled if notif else True)
         layout.addWidget(self._notif_sound_check)
 
         self._notif_preview_check = QCheckBox("Показывать текст сообщения в уведомлении")
-        self._notif_preview_check.setChecked(True)
+        self._notif_preview_check.setChecked(notif.show_preview if notif else True)
         layout.addWidget(self._notif_preview_check)
 
         layout.addStretch()
@@ -425,8 +433,11 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._section_title("ПУТЬ СОХРАНЕНИЯ ФАЙЛОВ"))
 
         path_row = QHBoxLayout()
+        # Показываем СОХРАНЁННЫЙ путь, а не дефолт — иначе при каждом
+        # сохранении настроек пользовательский путь затирался дефолтным
+        saved_path = self._config.download_path if self._config else ""
         self._download_path_input = QLineEdit(
-            str(Path.home() / "Downloads" / "Lantern")
+            saved_path or str(Path.home() / "Downloads" / "Lantern")
         )
         path_row.addWidget(self._download_path_input, 1)
 
@@ -589,9 +600,11 @@ class SettingsDialog(QDialog):
         self._style_color_btn(button, color_hex, True)
 
     def _on_nick_color_selected(self, color_hex: str, button: QPushButton) -> None:
+        """Выбор цвета ника — цвет берём из property, а не парсим stylesheet."""
         self._pending_changes["nick_color"] = color_hex
         for btn in self._nick_color_buttons:
-            self._style_color_btn(btn, btn.styleSheet().split("background-color:")[1].split(";")[0].strip() if "background-color:" in btn.styleSheet() else "#cba6f7", False)
+            btn_color = btn.property("color_hex") or "#cba6f7"
+            self._style_color_btn(btn, btn_color, False)
         self._style_color_btn(button, color_hex, True)
 
     def _on_upload_avatar(self) -> None:

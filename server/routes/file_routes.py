@@ -21,6 +21,8 @@ from server.auth import get_current_user
 from server.file_manager import file_manager
 from server.encryption import encryption_manager
 from server.config import config
+from server.websocket.manager import connection_manager
+from server.routes.chat_routes import _build_full_message_response
 
 
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -52,8 +54,23 @@ async def upload_file(
     if member_result.scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Вы не участник чата")
 
-    # Читаем содержимое
-    content = await file.read()
+    # Читаем потоково с жёстким лимитом: этот эндпоинт предназначен для
+    # маленьких файлов (< 50 MB). Чтение всей простыни в память (лимит чанковой
+    # загрузки — 5 GB) уводит сервер в OOM.
+    SIMPLE_UPLOAD_LIMIT = 50 * 1024 * 1024  # 50 MB
+
+    content = bytearray()
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        content.extend(chunk)
+        if len(content) > SIMPLE_UPLOAD_LIMIT:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Файл больше 50 MB — используйте чанковую загрузку",
+            )
+    content = bytes(content)
 
     if len(content) > config.max_file_size:
         raise HTTPException(
@@ -116,6 +133,16 @@ async def upload_file(
     )
     session.add(attachment)
     await session.commit()
+
+    # Рассылаем сообщение о файле всем участникам чата через WebSocket.
+    # Без этого получатели (и сам автор) не увидят файл, пока не
+    # перезагрузят историю.
+    response = await _build_full_message_response(session, message, current_user.id)
+    await connection_manager.send_to_chat(
+        chat_id=chat_id,
+        event="new_message",
+        data=response,
+    )
 
     return {
         "message_id": message.id,
@@ -213,6 +240,25 @@ async def upload_chunk(
     """
     Загрузка одного чанка файла.
     """
+    # Проверяем, что загрузка существует, принадлежит текущему пользователю
+    # и он состоит в чате (иначе кто угодно мог бы дописывать чанки в чужую загрузку)
+    msg_result = await session.execute(
+        select(Message.author_id, Message.chat_id).where(Message.id == upload_id)
+    )
+    upload_row = msg_result.first()
+    if upload_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Загрузка не найдена")
+    if upload_row.author_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Это не ваша загрузка")
+    member_result = await session.execute(
+        select(ChatMember).where(
+            ChatMember.chat_id == upload_row.chat_id,
+            ChatMember.user_id == current_user.id,
+        )
+    )
+    if member_result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Вы не участник чата")
+
     data = await chunk.read()
 
     try:
@@ -257,6 +303,22 @@ async def upload_chunk(
         session.add(attachment)
         await session.commit()
 
+        # Файл полностью загружен — рассылаем сообщение о нём через WebSocket
+        if is_complete:
+            msg_result = await session.execute(
+                select(Message).where(Message.id == upload_id)
+            )
+            message = msg_result.scalar_one_or_none()
+            if message is not None:
+                response = await _build_full_message_response(
+                    session, message, current_user.id
+                )
+                await connection_manager.send_to_chat(
+                    chat_id=message.chat_id,
+                    event="new_message",
+                    data=response,
+                )
+
     return {
         "chunk_index": chunk_index,
         "is_complete": is_complete,
@@ -267,6 +329,24 @@ async def upload_chunk(
 # ========================
 # Download
 # ========================
+
+async def _check_file_access(
+    session: AsyncSession,
+    attachment: FileAttachment,
+    user_id: str,
+) -> bool:
+    """Проверяет, что пользователь состоит в чате сообщения с этим файлом."""
+    result = await session.execute(
+        select(ChatMember).join(
+            Message, Message.id == attachment.message_id
+        ).where(
+            Message.id == attachment.message_id,
+            ChatMember.chat_id == Message.chat_id,
+            ChatMember.user_id == user_id,
+        )
+    )
+    return result.scalar_one_or_none() is not None
+
 
 @router.get("/download/{file_id}")
 async def download_file(
@@ -282,6 +362,10 @@ async def download_file(
 
     if attachment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл не найден")
+
+    # Скачивать может только участник чата, куда отправлен файл
+    if not await _check_file_access(session, attachment, current_user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нет доступа к файлу")
 
     if not attachment.upload_complete:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Загрузка не завершена")
@@ -315,6 +399,10 @@ async def get_thumbnail(
 
     if attachment is None or not attachment.has_thumbnail or not attachment.thumbnail_path:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Превью не найдено")
+
+    # Превью защищены так же, как и сами файлы
+    if not await _check_file_access(session, attachment, current_user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нет доступа к файлу")
 
     thumb_path = file_manager.get_thumbnail_path(attachment.thumbnail_path)
     if thumb_path is None:

@@ -176,7 +176,6 @@ class MessageContextMenu(QMenu):
         if self._is_own:
             self._add_action("✏️", "Редактировать", self.edit_requested.emit)
 
-        pin_text = "📌  Открепить" if self._is_pinned else "📌  Закрепить"
         pin_emoji = "📌"
         self._add_action(pin_emoji, "Открепить" if self._is_pinned else "Закрепить",
                          self.pin_requested.emit)

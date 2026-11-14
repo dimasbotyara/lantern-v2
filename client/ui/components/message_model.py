@@ -15,7 +15,7 @@ from PyQt5.QtCore import (
     pyqtSignal, QSize
 )
 
-from client.utils.helpers import format_date_separator
+from client.utils.helpers import format_date_separator, _parse_utc
 
 
 class MessageRole(IntEnum):
@@ -434,12 +434,11 @@ class MessageModel(QAbstractListModel):
         return None
 
     def _extract_date(self, iso_string: str) -> Optional[str]:
-        """Извлекает дату (YYYY-MM-DD) из ISO-строки."""
+        """Извлекает дату (YYYY-MM-DD) из ISO-строки (naive = UTC сервера)."""
         if not iso_string:
             return None
         try:
-            dt = datetime.fromisoformat(iso_string.replace("Z", "+00:00"))
-            local_dt = dt.astimezone(tz=None)
+            local_dt = _parse_utc(iso_string).astimezone(tz=None)
             return local_dt.strftime("%Y-%m-%d")
         except (ValueError, TypeError):
             return None

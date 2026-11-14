@@ -123,10 +123,11 @@ class WebSocketHandler:
             await handler(connected_user, payload)
         except Exception as e:
             print(f"[WS Error] {event}: {e}")
+            # Наружу не отдаём str(e) — там могут быть детали SQL/путей
             await self.manager.send_to_user(
                 connected_user.user_id,
                 "error",
-                {"message": f"Ошибка обработки {event}: {str(e)}"}
+                {"message": f"Ошибка обработки {event}"}
             )
 
     # ========================
@@ -168,7 +169,24 @@ class WebSocketHandler:
                 session, chat_id, connected_user.user_id
             )
             if not is_member:
+                # Не молчим: клиент должен понять, что сообщение не ушло
+                await self.manager.send_to_user(
+                    connected_user.user_id,
+                    "error",
+                    {"message": "Вы не участник этого чата"},
+                )
                 return
+
+            # Reply должен ссылаться на сообщение этого же чата
+            if reply_to_id:
+                reply_check = await session.execute(
+                    select(Message.id).where(
+                        Message.id == reply_to_id,
+                        Message.chat_id == chat_id,
+                    )
+                )
+                if reply_check.first() is None:
+                    reply_to_id = None
 
             # Шифруем контент
             encrypted_content = encryption_manager.encrypt(content)
@@ -232,6 +250,9 @@ class WebSocketHandler:
                     Message.id == message_id,
                     Message.author_id == connected_user.user_id,
                     Message.is_deleted == False,
+                    # Редактировать можно только текст — стикер/файл/опрос
+                    # не имеют осмысленного текстового содержимого
+                    Message.message_type == MessageType.TEXT.value,
                 )
             )
             message = result.scalar_one_or_none()
@@ -294,6 +315,13 @@ class WebSocketHandler:
                 return
 
             chat_id = message.chat_id
+
+            # Удаление (для себя) доступно только участнику чата
+            is_member = await self._check_membership(
+                session, chat_id, connected_user.user_id
+            )
+            if not is_member:
+                return
 
             if for_everyone and message.author_id == connected_user.user_id:
                 # Удаление для всех (только автор)
@@ -377,6 +405,13 @@ class WebSocketHandler:
             if row is None:
                 return
             chat_id = row[0]
+
+            # Реагировать может только участник чата
+            is_member = await self._check_membership(
+                session, chat_id, connected_user.user_id
+            )
+            if not is_member:
+                return
 
             # Проверяем, есть ли уже такая реакция от этого пользователя
             existing = await session.execute(
@@ -535,6 +570,13 @@ class WebSocketHandler:
             return
 
         async with async_session_factory() as session:
+            # Закреплять может только участник чата
+            is_member = await self._check_membership(
+                session, chat_id, connected_user.user_id
+            )
+            if not is_member:
+                return
+
             # Проверяем что сообщение существует и принадлежит этому чату
             msg_result = await session.execute(
                 select(Message).where(
@@ -600,6 +642,13 @@ class WebSocketHandler:
             return
 
         async with async_session_factory() as session:
+            # Откреплять может только участник чата
+            is_member = await self._check_membership(
+                session, chat_id, connected_user.user_id
+            )
+            if not is_member:
+                return
+
             result = await session.execute(
                 delete(PinnedMessage).where(
                     PinnedMessage.message_id == message_id,
@@ -725,6 +774,17 @@ class WebSocketHandler:
             )
             original_messages = result.scalars().all()
 
+            # Проверяем членство в чатах-источниках: пересылать можно только
+            # те сообщения, которые пользователь реально может читать
+            source_chat_ids = {m.chat_id for m in original_messages}
+            allowed_chats: set[str] = set()
+            for src_chat_id in source_chat_ids:
+                if await self._check_membership(session, src_chat_id, connected_user.user_id):
+                    allowed_chats.add(src_chat_id)
+            original_messages = [
+                m for m in original_messages if m.chat_id in allowed_chats
+            ]
+
             forwarded_responses = []
 
             for orig_msg in original_messages:
@@ -738,6 +798,11 @@ class WebSocketHandler:
                 # Шифруем заново для нового сообщения
                 encrypted = encryption_manager.encrypt(original_content) if original_content else None
 
+                # Опросы не пересылаем: голоса не переносятся,
+                # «пустой» опрос без вариантов рендерился бы криво
+                if orig_msg.message_type == MessageType.POLL.value:
+                    continue
+
                 new_message = Message(
                     id=generate_uuid(),
                     chat_id=target_chat_id,
@@ -748,6 +813,46 @@ class WebSocketHandler:
                 )
                 session.add(new_message)
                 await session.flush()
+
+                # Файл: копируем запись вложения (тот же файл на диске),
+                # иначе клиент получил бы «file»-сообщение без вложения
+                if orig_msg.message_type == MessageType.FILE.value:
+                    att_result = await session.execute(
+                        select(FileAttachment).where(
+                            FileAttachment.message_id == orig_msg.id
+                        )
+                    )
+                    orig_att = att_result.scalar_one_or_none()
+                    if orig_att:
+                        session.add(FileAttachment(
+                            id=generate_uuid(),
+                            message_id=new_message.id,
+                            original_filename=orig_att.original_filename,
+                            stored_filename=orig_att.stored_filename,
+                            file_size=orig_att.file_size,
+                            mime_type=orig_att.mime_type,
+                            has_thumbnail=orig_att.has_thumbnail,
+                            thumbnail_path=orig_att.thumbnail_path,
+                            image_width=orig_att.image_width,
+                            image_height=orig_att.image_height,
+                            video_duration=orig_att.video_duration,
+                            upload_complete=True,
+                        ))
+
+                # Стикер: копируем использование
+                if orig_msg.message_type == MessageType.STICKER.value:
+                    st_result = await session.execute(
+                        select(StickerUsage).where(
+                            StickerUsage.message_id == orig_msg.id
+                        )
+                    )
+                    orig_usage = st_result.scalar_one_or_none()
+                    if orig_usage:
+                        session.add(StickerUsage(
+                            id=generate_uuid(),
+                            message_id=new_message.id,
+                            sticker_id=orig_usage.sticker_id,
+                        ))
 
                 response = await self._build_message_response(
                     session, new_message, connected_user.user_id
@@ -884,6 +989,20 @@ class WebSocketHandler:
                 return
             chat_id = row[0]
 
+            # Голосовать может только участник чата
+            is_member = await self._check_membership(
+                session, chat_id, connected_user.user_id
+            )
+            if not is_member:
+                return
+
+            # Валидация: голосовать можно только за варианты ЭТОГО опроса.
+            # Без проверки клиент мог испортить счётчики чужого опроса.
+            valid_option_ids = {opt.id for opt in poll.options}
+            option_ids = [oid for oid in option_ids if oid in valid_option_ids]
+            if not option_ids:
+                return
+
             if not poll.is_multiple_choice:
                 # Одиночный выбор — удаляем предыдущие голоса
                 for option in poll.options:
@@ -960,6 +1079,13 @@ class WebSocketHandler:
             return
 
         async with async_session_factory() as session:
+            # Отмечать прочитанным может только участник чата
+            is_member = await self._check_membership(
+                session, chat_id, connected_user.user_id
+            )
+            if not is_member:
+                return
+
             # Обновляем или создаём ReadState
             result = await session.execute(
                 select(ReadState).where(
@@ -1036,7 +1162,12 @@ class WebSocketHandler:
         reply_info = None
         if message.reply_to_id:
             reply_result = await session.execute(
-                select(Message).where(Message.id == message.reply_to_id)
+                select(Message).where(
+                    Message.id == message.reply_to_id,
+                    # Цитировать можно только сообщение из того же чата —
+                    # иначе превью унесёт расшифрованный контент чужого чата
+                    Message.chat_id == message.chat_id,
+                )
             )
             reply_msg = reply_result.scalar_one_or_none()
             if reply_msg:

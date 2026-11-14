@@ -85,7 +85,7 @@ class EmojiPicker(QWidget):
     """
     Полноценный пикер эмодзи с:
     - Категориями (вкладки)
-    - Поиском
+    - Поиском (по названию категории — «еда», «животные», «флаги»...)
     - Крупным рендером через Segoe UI Emoji / Noto Color Emoji
 
     Используется для:
@@ -94,13 +94,14 @@ class EmojiPicker(QWidget):
     """
 
     emoji_selected = pyqtSignal(str)  # Unicode emoji string
+    FIXED_SIZE = QSize(380, 420)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("emojiPicker")
         self.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
 
-        self.setFixedSize(380, 420)
+        self.setFixedSize(EmojiPicker.FIXED_SIZE)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -180,7 +181,7 @@ class EmojiPicker(QWidget):
         self.close()
 
     def _on_search(self, query: str) -> None:
-        """Фильтрация эмодзи по поиску."""
+        """Фильтрация эмодзи: по названию категории или по самому эмодзи."""
         query = query.strip().lower()
 
         if not query:
@@ -188,14 +189,15 @@ class EmojiPicker(QWidget):
             self._search_scroll.setVisible(False)
             return
 
-        # Собираем все эмодзи
-        all_emojis = []
-        for emojis in EMOJI_CATEGORIES.values():
-            all_emojis.extend(emojis)
-
-        # Простой поиск (по самому эмодзи)
-        # В будущем можно добавить поиск по описаниям
-        filtered = [e for e in all_emojis if query in e]
+        # Совпадение по категории ("еда", "флаги", "cat"...) или по символу
+        filtered = []
+        seen = set()
+        for category_name, emojis in EMOJI_CATEGORIES.items():
+            category_matches = query in category_name.lower()
+            for emoji in emojis:
+                if (category_matches or query in emoji) and emoji not in seen:
+                    filtered.append(emoji)
+                    seen.add(emoji)
 
         # Пересоздаём поисковый грид
         self._tab_widget.setVisible(False)

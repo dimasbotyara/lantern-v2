@@ -22,7 +22,7 @@ from PyQt5.QtCore import (
     Qt, QSize, pyqtSignal, QTimer, QPoint
 )
 
-from client.ui.components.avatar import AvatarWidget
+from client.ui.components.avatar import AvatarWidget, load_server_avatar
 from client.themes.fonts import get_font_family
 from client.themes.catppuccin import Palette, AccentColor
 from client.utils.helpers import (
@@ -188,14 +188,9 @@ class ChatListSidebar(QWidget):
         status_text, _ = status_to_display(status)
         self._user_status_label.setText(status_text)
 
-        # Аватар
-        avatar_path = user_data.get("avatar_path")
-        if avatar_path:
-            pixmap = QPixmap(avatar_path)
-            if not pixmap.isNull():
-                self._user_avatar.set_image(pixmap)
-            else:
-                self._user_avatar.set_initials(display_name, nick_color)
+        # Аватар: скачиваем с сервера, локального пути у клиента нет
+        if user_data.get("avatar_path"):
+            load_server_avatar(self._user_avatar, user_data.get("id", ""))
         else:
             self._user_avatar.set_initials(display_name, nick_color)
 
@@ -322,6 +317,9 @@ class ChatListSidebar(QWidget):
                 nick_color = other.get("nick_color", self._accent.hex)
                 avatar.set_initials(other.get("display_name", "?"), nick_color)
                 avatar.set_status(other.get("status", "offline"))
+                # Аватар собеседника с сервера
+                if other.get("avatar_path"):
+                    load_server_avatar(avatar, other.get("id", ""))
             else:
                 avatar.set_initials(chat_name, self._accent.hex)
         else:

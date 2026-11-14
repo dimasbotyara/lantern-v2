@@ -332,7 +332,7 @@ QTextEdit#messageInput {{
     padding: 10px 48px 10px 16px;
     font-size: 14px;
     min-height: 24px;
-    max-height: 200px;
+    max-height: 220px;
 }}
 
 QTextEdit#messageInput:focus {{

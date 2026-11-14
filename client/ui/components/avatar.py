@@ -17,6 +17,55 @@ from PyQt5.QtCore import Qt, QSize, QRect, QRectF, pyqtSignal, QPropertyAnimatio
 
 from client.themes.fonts import get_font_family
 from client.themes.catppuccin import get_palette, AccentColor
+from client.network.api_client import api_client
+
+
+# Цвет фона кружка с инициалами (crust активной темы).
+# Меняется через set_avatar_theme() при смене темы — раньше был
+# захардкожен тёмный цвет и на светлых темах выглядел чужеродно.
+_theme_bg = "#11111b"
+
+
+def set_avatar_theme(bg_hex: str) -> None:
+    """Задаёт цвет фона аватаров для текущей темы."""
+    global _theme_bg
+    _theme_bg = bg_hex
+
+
+# Кэш скачанных аватаров: user_id -> QPixmap
+_avatar_cache: dict[str, QPixmap] = {}
+
+
+def load_server_avatar(widget: "AvatarWidget", user_id: str) -> None:
+    """
+    Загружает аватар пользователя с сервера в виджет.
+
+    Сервер в avatar_path отдаёт путь на СЕРВЕРЕ — читать его локально
+    бессмысленно. Скачиваем по /api/files/avatar/{user_id} с кэшем.
+    """
+    if not user_id:
+        return
+
+    cached = _avatar_cache.get(user_id)
+    if cached is not None:
+        widget.set_image(cached)
+        return
+
+    async def _fetch() -> None:
+        data = await api_client.download_bytes(api_client.get_avatar_url(user_id))
+        if not data:
+            return  # остаётся инициал
+        pixmap = QPixmap()
+        pixmap.loadFromData(data)
+        if pixmap.isNull():
+            return
+        _avatar_cache[user_id] = pixmap
+        try:
+            widget.set_image(pixmap)
+        except RuntimeError:
+            pass  # виджет уже удалён (перерисовка списка чатов)
+
+    asyncio.ensure_future(_fetch())
 
 
 class AvatarWidget(QWidget):
@@ -64,7 +113,7 @@ class AvatarWidget(QWidget):
         self._initials: str = "?"
         self._accent_color: str = "#cba6f7"
         self._status: str = "offline"
-        self._bg_color: str = "#11111b"
+        self._bg_color: Optional[str] = None  # None → берём из темы (_theme_bg)
 
         # Размеры
         self.setFixedSize(self._pixel_size, self._pixel_size)
@@ -133,8 +182,8 @@ class AvatarWidget(QWidget):
             y = (size - scaled.height()) // 2
             painter.drawPixmap(x, y, scaled)
         else:
-            # Рисуем фон (чёрный)
-            painter.setBrush(QColor(self._bg_color))
+            # Рисуем фон (цвет темы)
+            painter.setBrush(QColor(self._bg_color or _theme_bg))
             painter.setPen(Qt.NoPen)
             painter.drawEllipse(rect)
 
