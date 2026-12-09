@@ -14,13 +14,44 @@ Lantern v2 — Bundled Fonts Loader
     └── мой_шрифт.ttf        ← кастомный шрифт от юзера
 """
 
+import sys
 from pathlib import Path
 from typing import Optional
 
 from PyQt5.QtGui import QFontDatabase
 
+from client.config import CUSTOM_FONTS_DIR
 
-FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+
+def _resolve_fonts_dir() -> Path:
+    """Находит встроенную папку шрифтов.
+
+    - Обычный запуск:      client/themes/fonts/ рядом с этим файлом
+    - Frozen-сборка:       ресурсы рядом с модулем или в sys._MEIPASS
+    """
+    candidates = [Path(__file__).resolve().parent / "fonts"]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "client" / "themes" / "fonts")
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return candidates[0]
+
+
+FONTS_DIR = _resolve_fonts_dir()
+
+
+def _custom_font_dirs() -> list[Path]:
+    """Папки с кастомными шрифтами пользователя (без дублей)."""
+    dirs: list[Path] = [FONTS_DIR, CUSTOM_FONTS_DIR]
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for d in dirs:
+        if d not in seen:
+            seen.add(d)
+            unique.append(d)
+    return unique
 
 
 # Метка категории у каждого шрифта: "ui", "code", "emoji", "custom"
@@ -66,11 +97,14 @@ def load_all_fonts() -> dict[str, list[str]]:
         for ttf_file in sorted(folder.glob("*.ttf")):
             _load_font_file(ttf_file, category)
 
-    # 2. Кастомные шрифты (файлы в корне FONTS_DIR)
-    for ttf_file in sorted(FONTS_DIR.glob("*.ttf")):
-        _load_font_file(ttf_file, "custom")
-    for otf_file in sorted(FONTS_DIR.glob("*.otf")):
-        _load_font_file(otf_file, "custom")
+    # 2. Кастомные шрифты (файлы в корне FONTS_DIR + папка конфигов ОС)
+    for fonts_dir in _custom_font_dirs():
+        if not fonts_dir.is_dir():
+            continue
+        for ttf_file in sorted(fonts_dir.glob("*.ttf")):
+            _load_font_file(ttf_file, "custom")
+        for otf_file in sorted(fonts_dir.glob("*.otf")):
+            _load_font_file(otf_file, "custom")
 
     return _loaded
 
@@ -199,10 +233,13 @@ def rescan_custom_fonts() -> list[str]:
     before = set(_loaded["custom"])
     _loaded["custom"].clear()
 
-    for ttf_file in sorted(FONTS_DIR.glob("*.ttf")):
-        _load_font_file(ttf_file, "custom")
-    for otf_file in sorted(FONTS_DIR.glob("*.otf")):
-        _load_font_file(otf_file, "custom")
+    for fonts_dir in _custom_font_dirs():
+        if not fonts_dir.is_dir():
+            continue
+        for ttf_file in sorted(fonts_dir.glob("*.ttf")):
+            _load_font_file(ttf_file, "custom")
+        for otf_file in sorted(fonts_dir.glob("*.otf")):
+            _load_font_file(otf_file, "custom")
 
     after = set(_loaded["custom"])
     new_fonts = list(after - before)

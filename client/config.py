@@ -5,15 +5,61 @@ Lantern v2 — Client Configuration
 
 import json
 import os
+import shutil
+import sys
 from pathlib import Path
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
 
-CONFIG_DIR = Path.home() / ".lantern_v2"
+def get_os_config_dir(app_name: str = "lantern-v2") -> Path:
+    """Возвращает папку конфигов ОС для Lantern (не корень проекта).
+
+    - Windows:  %APPDATA%\\LanternV2
+    - macOS:    ~/Library/Application Support/LanternV2
+    - Linux:    $XDG_CONFIG_HOME/lantern-v2 (обычно ~/.config/lantern-v2)
+    """
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / "LanternV2"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "LanternV2"
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / app_name
+
+
+CONFIG_DIR = get_os_config_dir()
 CONFIG_FILE = CONFIG_DIR / "client_config.json"
 TOKENS_FILE = CONFIG_DIR / "auth_tokens.json"
 EMOJI_CACHE_DIR = CONFIG_DIR / "emoji_cache"
+# Папка для пользовательских шрифтов (в сборке ресурсы приложения
+# недоступны для записи, поэтому кастомные шрифты живут в конфигах ОС)
+CUSTOM_FONTS_DIR = CONFIG_DIR / "fonts"
+
+# Старое расположение (до переезда в папку конфигов ОС) — переносим файлы
+_LEGACY_CONFIG_DIR = Path.home() / ".lantern_v2"
+
+
+def _migrate_legacy_config() -> None:
+    """Переносит конфиги из старой папки ~/.lantern_v2 в папку конфигов ОС."""
+    try:
+        if not _LEGACY_CONFIG_DIR.is_dir():
+            return
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        for name in ("client_config.json", "auth_tokens.json"):
+            src, dst = _LEGACY_CONFIG_DIR / name, CONFIG_DIR / name
+            if src.exists() and not dst.exists():
+                shutil.move(str(src), str(dst))
+                print(f"[Config] 📦 Перенесено: {src} → {dst}")
+        legacy_cache = _LEGACY_CONFIG_DIR / "emoji_cache"
+        if legacy_cache.is_dir() and not EMOJI_CACHE_DIR.exists():
+            shutil.move(str(legacy_cache), str(EMOJI_CACHE_DIR))
+            print(f"[Config] 📦 Перенесено: {legacy_cache} → {EMOJI_CACHE_DIR}")
+    except OSError as e:
+        print(f"[Config] ⚠️  Не удалось перенести старые конфиги: {e}")
+
+
+_migrate_legacy_config()
 
 
 def _write_private(path: Path, data: str) -> None:

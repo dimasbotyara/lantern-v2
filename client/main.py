@@ -7,9 +7,16 @@ import os
 import sys
 from pathlib import Path
 
+# Запуск скриптом (python client/main.py): корень репозитория в sys.path,
+# чтобы пакет `client` импортировался из любого рабочего каталога.
+# В frozen-сборке (PyInstaller) модули и так внутри бандла — не нужно.
+if __package__ in (None, "") and not getattr(sys, "frozen", False):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 # Фикс для Linux: используем Qt plugins из venv/PyQt5, а не системные
 # ВАЖНО: этот блок ДОЛЖЕН быть ДО импортов PyQt5.QtWidgets
-if sys.platform.startswith("linux"):
+# (в frozen-сборке PyInstaller сам находит свои plugins — пропускаем)
+if sys.platform.startswith("linux") and not getattr(sys, "frozen", False):
     import PyQt5
     pyqt_qt_root = Path(PyQt5.__file__).resolve().parent / "Qt5"
     qt_plugins = pyqt_qt_root / "plugins"
