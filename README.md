@@ -7,6 +7,7 @@
 **English** | [Русский](README.ru.md) 🌐
 
 [![Python CI](https://img.shields.io/github/actions/workflow/status/dimasbotyara/lantern-v2/python-app.yml?branch=main&style=for-the-badge&logo=github-actions&logoColor=white&label=Python%20CI)](https://github.com/dimasbotyara/lantern-v2/actions)
+[![Release](https://img.shields.io/github/v/release/dimasbotyara/lantern-v2?style=for-the-badge&logo=github&label=Release)](https://github.com/dimasbotyara/lantern-v2/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![PyQt5](https://img.shields.io/badge/Qt-PyQt5-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://www.qt.io/)
@@ -37,12 +38,14 @@
 ## 🗂️ Repository layout
 
 ```
-lantern/
+lantern-v2/
 ├── 🖥️ server/          FastAPI server: routes, WebSocket, DB, encryption
 ├── 💻 client/          PyQt5 client: UI, networking, themes
 ├── 🎨 assets/          SVG banners and graphics
 ├── 📋 requirements-*.txt   Dependencies (all / client / hosting)
-└── ⚙️ .github/         CI (Python 3.10–3.12)
+├── 📦 lantern-client.spec  PyInstaller build spec (client release)
+├── ✅ tests/           pytest suite
+└── ⚙️ .github/         CI: tests (Python 3.10–3.12) + releases on tags
 ```
 
 ## 🚀 Quick start
@@ -50,8 +53,8 @@ lantern/
 1. **Clone and create a virtual environment**
 
 ```bash
-git clone https://github.com/dimasbotyara/lantern.git
-cd lantern
+git clone https://github.com/dimasbotyara/lantern-v2.git
+cd lantern-v2
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 ```
@@ -82,26 +85,48 @@ The client discovers the server via Zeroconf automatically — or just type the 
 
 ### Server (`server/config.py`)
 
-Every setting can be overridden with `LANTERN_`-prefixed environment variables or a `.env` file:
+Every setting can be overridden with `LANTERN_`-prefixed environment variables or a `.env` file (copy `.env.example` there):
 
 | Variable | Default | Description |
 |---|---|---|
 | `LANTERN_HOST` | `0.0.0.0` | Bind address |
 | `LANTERN_PORT` | `8190` | Port |
-| `LANTERN_DATABASE_URL` | `sqlite+aiosqlite:///./lantern_v2.db` | Database |
-| `LANTERN_JWT_SECRET_KEY` | *auto-generated* | JWT secret (otherwise stored in `.jwt_secret`) |
+| `LANTERN_DATABASE_URL` | `sqlite+aiosqlite:///./lantern_v2.db` | Database (relative paths resolve against the project root) |
+| `LANTERN_JWT_SECRET_KEY` | *auto-generated* | JWT secret (otherwise stored in the OS config dir) |
 | `LANTERN_MAX_FILE_SIZE` | 5 GB | File size limit |
 
-> ⚠️ **Do not lose** `encryption.key` — without it the encrypted messages are unreadable. A `encryption.key.backup` is created automatically, but keep a copy somewhere safe.
+**Where things live:**
+
+- **OS config dir** — `.env`, `.jwt_secret`, `encryption.key` (secrets & settings):
+  - Linux: `~/.config/lantern-v2/`
+  - Windows: `%APPDATA%\LanternV2\`
+  - macOS: `~/Library/Application Support/LanternV2/`
+- **Project root** — `storage/` (files, stickers, thumbnails) and `lantern_v2.db`. Relative paths always resolve against the project root, no matter where you start the server from.
+
+> ⚠️ **Do not lose** `encryption.key` (in the OS config dir) — without it the encrypted messages are unreadable. An `encryption.key.backup` is created automatically next to it, but keep a copy somewhere safe. Files from older versions (in the project root) are migrated there automatically on first start.
 
 ### Client (`client/config.py`)
 
-Settings live in `~/.lantern_v2/`: server address, tokens (stored with `0600` permissions), theme, download path. Everything is editable from the UI: theme, fonts, custom status, avatar, Enter behavior.
+Settings live in the OS config dir (same paths as above, file `client_config.json`): server address, tokens (stored with `0600` permissions), theme, download path, custom fonts (`fonts/`). Everything is editable from the UI: theme, fonts, custom status, avatar, Enter behavior. Old `~/.lantern_v2/` data is migrated automatically.
+
+## 📦 Releases
+
+Releases are published automatically by CI when a version tag is pushed:
+
+```bash
+git tag v2.0.0
+git push origin v2.0.0
+```
+
+Each release contains:
+
+- **`Lantern-Client-<tag>-<platform>.zip`** — prebuilt PyQt5 client (Linux x86_64, Windows x86_64, macOS arm64) built with PyInstaller; fonts and all resources are bundled inside. Unzip and run `Lantern` (`Lantern.exe` on Windows).
+- **`Lantern-Server-<tag>.zip`** — server sources, ready to run (no build step): unpack, `pip install -r requirements-hosting.txt`, `python server/main.py`.
 
 ## 🔒 How encryption works
 
 - **Messages and polls** are encrypted with Fernet on the server before being stored in the DB and decrypted when sent to clients
-- **The key** is generated once on first start → `encryption.key` + `.backup`
+- **The key** is generated once on first start → `encryption.key` + `.backup` in the OS config dir
 - If the key is lost while the DB still exists, the server **refuses to start** instead of silently breaking the history
 - **Files** are stored on disk under random UUID names (contents are not encrypted)
 
@@ -120,8 +145,8 @@ python server/main.py  # start the server
 ## 🛠️ Troubleshooting
 
 - **PyQt5 won't start on Linux** — you need system packages (`xcb`, `libxkbcommon`, etc.). The client sets `QT_PLUGIN_PATH` to the venv plugins on its own, but system libraries are still required
-- **Server fails to bind** — check `LANTERN_HOST` / `LANTERN_PORT` and your `.env`
-- **"Encryption key lost"** — restore `encryption.key` or delete the DB for a clean start (messages cannot be recovered)
+- **Server fails to bind** — check `LANTERN_HOST` / `LANTERN_PORT` and your `.env` (in the OS config dir)
+- **"Encryption key lost"** — restore `encryption.key` from the OS config dir, or delete the DB for a clean start (messages cannot be recovered)
 - **Zeroconf doesn't find the server** — some Wi-Fi routers block mDNS; connect manually by IP
 - **ffmpeg** — required for video thumbnails; without it you just won't get previews
 

@@ -5,7 +5,14 @@ FastAPI-приложение с WebSocket, REST API, Zeroconf и автоочи�
 
 import asyncio
 import json
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
+
+# Запуск скриптом (python server/main.py): корень репозитория в sys.path,
+# чтобы пакет `server` импортировался из любого рабочего каталога.
+if __package__ in (None, "") and not getattr(sys, "frozen", False):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect

@@ -20,6 +20,7 @@ from client.themes.catppuccin import (
     Palette, AccentColor, PALETTES, get_palette
 )
 from client.themes.fonts import get_available_fonts, get_font_family, rescan_custom_fonts
+from client.config import CUSTOM_FONTS_DIR
 
 class SettingsDialog(QDialog):
     """
@@ -325,7 +326,7 @@ class SettingsDialog(QDialog):
         refresh_btn.setObjectName("secondaryButton")
         refresh_btn.setCursor(Qt.PointingHandCursor)
         refresh_btn.setToolTip(
-            "Пересканировать папку client/themes/fonts/\n"
+            f"Пересканировать папку {CUSTOM_FONTS_DIR}\n"
             "на новые кастомные шрифты (.ttf, .otf)"
         )
         refresh_btn.clicked.connect(self._on_refresh_fonts)
@@ -587,7 +588,7 @@ class SettingsDialog(QDialog):
                 "Шрифты",
                 "Новых шрифтов не найдено.\n\n"
                 "Поместите .ttf или .otf файлы в:\n"
-                "client/themes/fonts/",
+                f"{CUSTOM_FONTS_DIR}",
             )
 
     def _on_accent_selected(self, name: str, button: QPushButton) -> None:
