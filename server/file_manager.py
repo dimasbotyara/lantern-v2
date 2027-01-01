@@ -9,9 +9,11 @@ Lantern v2 — File Manager
 """
 
 import os
+import re
 import uuid
 import asyncio
 import mimetypes
+import shutil
 import subprocess
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -37,8 +39,26 @@ class FileManager:
     def __init__(self):
         config.ensure_directories()
         # Словарь для отслеживания чанковых загрузок
-        # { upload_id: { "chunks_received": set(), "total": int, "path": Path } }
+        # { upload_id: { "chunks_received": set(), "total": int,
+        #                "path": Path, "parts_dir": Path } }
         self._active_uploads: dict[str, dict] = {}
+
+    @staticmethod
+    def _safe_extension(filename: str) -> str:
+        """Возвращает безопасное расширение файла (или пустую строку).
+
+        Расширение попадает в имя файла на диске, поэтому оставляем только
+        латинские буквы/цифры: так ``../../x`` или ``.sh`` с мусором
+        не испортят путь.
+        """
+        suffix = Path(filename or "").suffix
+        if re.fullmatch(r"\.[A-Za-z0-9]{1,15}", suffix):
+            return suffix
+        return ""
+
+    def has_active_upload(self, upload_id: str) -> bool:
+        """Есть ли незавершённая чанковая загрузка с таким ID."""
+        return upload_id in self._active_uploads
 
     # ========================
     # File Upload
@@ -60,16 +80,31 @@ class FileManager:
 
         Returns:
             Путь к файлу на диске.
+
+        Raises:
+            ValueError: если total_chunks < 1.
         """
-        ext = Path(original_filename).suffix
+        if total_chunks < 1:
+            raise ValueError("total_chunks must be >= 1")
+
+        ext = self._safe_extension(original_filename)
         stored_filename = f"{uuid.uuid4().hex}{ext}"
         file_path = config.storage_path / stored_filename
+
+        # Каждый чанк хранится отдельным файлом до завершения загрузки:
+        # чанки могут приходить в любом порядке и повторяться при ретраях.
+        parts_dir = config.storage_path / f".parts-{uuid.uuid4().hex}"
+        parts_dir.mkdir(parents=True, exist_ok=True)
 
         self._active_uploads[upload_id] = {
             "chunks_received": set(),
             "total": total_chunks,
             "path": file_path,
+            "parts_dir": parts_dir,
             "stored_filename": stored_filename,
+            # Параллельные PUT одного upload_id не должны одновременно
+            # писать части/собирать файл
+            "lock": asyncio.Lock(),
         }
 
         return file_path
@@ -79,9 +114,13 @@ class FileManager:
             upload_id: str,
             chunk_index: int,
             data: bytes,
-    ) -> tuple[bool, str]:
+    ) -> tuple[bool, str, int]:
         """
         Сохраняет чанк файла.
+
+        Чанки могут приходить в произвольном порядке; повторная отправка
+        уже принятого чанка игнорируется (идемпотентность для ретраев).
+        Итоговый файл собирается из частей строго по индексам.
 
         Args:
             upload_id: ID загрузки.
@@ -89,30 +128,69 @@ class FileManager:
             data: Байты чанка.
 
         Returns:
-            Tuple[is_complete, stored_filename]
+            Tuple[is_complete, stored_filename, received_chunks_count]
+
+        Raises:
+            ValueError: загрузка не найдена или индекс вне диапазона.
         """
         upload_info = self._active_uploads.get(upload_id)
         if upload_info is None:
             raise ValueError(f"Upload {upload_id} not found")
 
+        async with upload_info["lock"]:
+            # Пока ждали lock, загрузка могла завершиться другим чанком
+            if self._active_uploads.get(upload_id) is not upload_info:
+                raise ValueError(f"Upload {upload_id} not found")
+
+            total: int = upload_info["total"]
+            if (not isinstance(chunk_index, int) or isinstance(chunk_index, bool)
+                    or chunk_index < 0 or chunk_index >= total):
+                raise ValueError(
+                    f"Chunk index {chunk_index} out of range (0..{total - 1})"
+                )
+
+            stored_filename: str = upload_info["stored_filename"]
+            chunks_received: set[int] = upload_info["chunks_received"]
+
+            if chunk_index not in chunks_received:
+                part_path: Path = upload_info["parts_dir"] / self._part_name(chunk_index)
+                async with aiofiles.open(part_path, "wb") as f:
+                    await f.write(data)
+                chunks_received.add(chunk_index)
+
+            received_count = len(chunks_received)
+            is_complete = received_count == total
+
+            if is_complete:
+                await self._assemble_chunks(upload_info)
+                del self._active_uploads[upload_id]
+
+            return is_complete, stored_filename, received_count
+
+    @staticmethod
+    def _part_name(chunk_index: int) -> str:
+        """Имя файла-части (лексикографический порядок = порядок чанков)."""
+        return f"{chunk_index:08d}.part"
+
+    async def _assemble_chunks(self, upload_info: dict) -> None:
+        """Склеивает части в итоговый файл в порядке индексов и чистит части."""
         file_path: Path = upload_info["path"]
+        parts_dir: Path = upload_info["parts_dir"]
 
-        # Записываем чанк (append)
-        mode = "ab" if chunk_index > 0 else "wb"
-        async with aiofiles.open(file_path, mode) as f:
-            await f.write(data)
+        async with aiofiles.open(file_path, "wb") as out:
+            for index in range(upload_info["total"]):
+                part_path = parts_dir / self._part_name(index)
+                async with aiofiles.open(part_path, "rb") as part:
+                    while True:
+                        block = await part.read(1024 * 1024)
+                        if not block:
+                            break
+                        await out.write(block)
 
-        upload_info["chunks_received"].add(chunk_index)
-
-        # Проверяем завершённость
-        is_complete = len(upload_info["chunks_received"]) >= upload_info["total"]
-
-        if is_complete:
-            stored_filename = upload_info["stored_filename"]
-            del self._active_uploads[upload_id]
-            return True, stored_filename
-
-        return False, upload_info["stored_filename"]
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            None, lambda: shutil.rmtree(parts_dir, ignore_errors=True)
+        )
 
     async def save_file_simple(
             self,
@@ -129,7 +207,7 @@ class FileManager:
         Returns:
             Tuple[stored_filename, file_path]
         """
-        ext = Path(original_filename).suffix
+        ext = self._safe_extension(original_filename)
         stored_filename = f"{uuid.uuid4().hex}{ext}"
         file_path = config.storage_path / stored_filename
 
@@ -347,6 +425,12 @@ class FileManager:
         # Очищаем превью
         await self._cleanup_directory(config.thumbnails_path, cutoff, stats, "deleted_thumbnails")
 
+        # Очищаем брошенные части незавершённых чанковых загрузок
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            None, self._cleanup_stale_parts_sync, cutoff
+        )
+
         return stats
 
     async def _cleanup_directory(
@@ -391,6 +475,25 @@ class FileManager:
                     stats["freed_bytes"] += file_size
                 except OSError:
                     pass
+
+    @staticmethod
+    def _cleanup_stale_parts_sync(cutoff: datetime) -> None:
+        """Удаляет директории с частями загрузок, брошенные >7 дней назад."""
+        storage = config.storage_path
+        if not storage.exists():
+            return
+
+        for parts_dir in storage.glob(".parts-*"):
+            if not parts_dir.is_dir():
+                continue
+            try:
+                mtime = datetime.fromtimestamp(
+                    parts_dir.stat().st_mtime, tz=timezone.utc
+                )
+                if mtime < cutoff:
+                    shutil.rmtree(parts_dir, ignore_errors=True)
+            except OSError:
+                pass
 
     async def start_cleanup_scheduler(self) -> None:
         """

@@ -162,8 +162,13 @@ class ConnectionManager:
             if task and not task.done():
                 task.cancel()
 
-        # Обновляем статус в БД
-        await self._update_user_status(user_id, UserStatus.OFFLINE)
+        # Обновляем статус в БД. Режим «невидимка» — это выбор пользователя,
+        # а не признак активного соединения: не сбрасываем его при выходе,
+        # иначе после переподключения connect() посчитает юзера обычным
+        # offline и сделает его «в сети» (невидимка слетит).
+        await self._update_user_status(
+            user_id, UserStatus.OFFLINE, preserve_invisible=True
+        )
 
         # Очищаем кэш чатов пользователя
         async with self._lock:
@@ -346,7 +351,11 @@ class ConnectionManager:
             exclude_user_id=user_id,
         )
 
-        self._typing_timers.pop((chat_id, user_id), None)
+        # Удаляем только СВОЙ таймер: за время ожидания set_typing()
+        # мог запланировать новый, и старый не должен его вытеснять.
+        current = asyncio.current_task()
+        if self._typing_timers.get((chat_id, user_id)) is current:
+            self._typing_timers.pop((chat_id, user_id), None)
 
     async def stop_typing(self, chat_id: str, user_id: str) -> None:
         """Принудительно сбрасывает индикатор печати.
@@ -482,16 +491,22 @@ class ConnectionManager:
             self,
             user_id: str,
             status: UserStatus,
+            preserve_invisible: bool = False,
     ) -> None:
         """Обновляет статус и last_seen пользователя в БД."""
         async with async_session_factory() as session:
+            values = {
+                "status": status.value,
+                "last_seen": datetime.now(timezone.utc),
+            }
+            if preserve_invisible:
+                current = (await session.execute(
+                    select(User.status).where(User.id == user_id)
+                )).scalar_one_or_none()
+                if current == UserStatus.INVISIBLE.value:
+                    values.pop("status")  # только last_seen
             await session.execute(
-                update(User)
-                .where(User.id == user_id)
-                .values(
-                    status=status.value,
-                    last_seen=datetime.now(timezone.utc),
-                )
+                update(User).where(User.id == user_id).values(**values)
             )
             await session.commit()
 

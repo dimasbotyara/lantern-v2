@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Optional, Any
 from dataclasses import dataclass
 
+from client.utils.helpers import format_host_for_url
+
 
 @dataclass
 class ApiResponse:
@@ -44,7 +46,7 @@ class ApiClient:
             host: IP-адрес сервера.
             port: Порт сервера.
         """
-        self._base_url = f"http://{host}:{port}"
+        self._base_url = f"http://{format_host_for_url(host)}:{port}"
         await self._ensure_session()
 
     async def _ensure_session(self) -> None:
@@ -532,15 +534,19 @@ class ApiClient:
         except Exception as e:
             return ApiResponse(success=False, status=0, error=str(e))
 
-    async def get_thumbnail_url(self, file_id: str) -> str:
+    # Эти методы лишь форматируют строку и НЕ делают сетевых запросов,
+    # поэтому они синхронные. Раньше они были `async def`, а вызывающий
+    # код передавал корутину сразу в download_bytes() вместо URL —
+    # серверные аватары из-за этого никогда не загружались.
+    def get_thumbnail_url(self, file_id: str) -> str:
         """Возвращает URL превью файла."""
         return f"{self._base_url}/api/files/thumbnail/{file_id}"
 
-    async def get_avatar_url(self, user_id: str) -> str:
+    def get_avatar_url(self, user_id: str) -> str:
         """Возвращает URL аватара пользователя."""
         return f"{self._base_url}/api/files/avatar/{user_id}"
 
-    async def get_sticker_url(self, sticker_id: str) -> str:
+    def get_sticker_url(self, sticker_id: str) -> str:
         """Возвращает URL стикера."""
         return f"{self._base_url}/api/files/sticker/{sticker_id}"
 

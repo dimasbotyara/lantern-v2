@@ -17,7 +17,7 @@ import secrets
 import shutil
 import sys
 from pathlib import Path
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
 
@@ -130,9 +130,10 @@ class ServerConfig(BaseSettings):
     # --- Zeroconf ---
     zeroconf_type: str = Field(default="_lantern-chat._tcp.local.", description="Тип сервиса Zeroconf")
 
-    class Config:
-        env_prefix = "LANTERN_"
-        env_file = ENV_FILE
+    model_config = SettingsConfigDict(
+        env_prefix="LANTERN_",
+        env_file=ENV_FILE,
+    )
 
     def ensure_directories(self) -> None:
         """Создаёт необходимые директории если они не существуют."""

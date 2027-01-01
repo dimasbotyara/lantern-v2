@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 from zeroconf import Zeroconf, ServiceBrowser, ServiceListener, ServiceInfo
 
+from client.utils.helpers import format_host_for_url
+
 ZEROCONF_TYPE = "_lantern-chat._tcp.local."
 
 
@@ -23,15 +25,15 @@ class DiscoveredServer:
 
     @property
     def address(self) -> str:
-        return f"{self.host}:{self.port}"
+        return f"{format_host_for_url(self.host)}:{self.port}"
 
     @property
     def http_url(self) -> str:
-        return f"http://{self.host}:{self.port}"
+        return f"http://{format_host_for_url(self.host)}:{self.port}"
 
     @property
     def ws_url(self) -> str:
-        return f"ws://{self.host}:{self.port}/ws"
+        return f"ws://{format_host_for_url(self.host)}:{self.port}/ws"
 
 
 class ServerDiscoveryListener(ServiceListener):
