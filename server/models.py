@@ -5,7 +5,7 @@ Lantern v2 — Pydantic Schemas
 
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # ========================
@@ -54,8 +54,7 @@ class UserResponse(BaseModel):
     custom_status_text: Optional[str] = None
     last_seen: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserProfileUpdate(BaseModel):
@@ -90,8 +89,7 @@ class ChatResponse(BaseModel):
     pinned_count: int = 0
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CreateDirectChatRequest(BaseModel):
@@ -121,8 +119,7 @@ class MessageResponse(BaseModel):
     pinned: bool = False
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MessageReplyInfo(BaseModel):
@@ -180,17 +177,16 @@ class FileAttachmentResponse(BaseModel):
     video_duration: Optional[float] = None
     upload_complete: bool = True
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class FileUploadInitRequest(BaseModel):
     """Инициализация чанковой загрузки файла."""
     chat_id: str
-    filename: str
-    file_size: int
-    mime_type: str = "application/octet-stream"
-    total_chunks: int = 1
+    filename: str = Field(..., min_length=1, max_length=512)
+    file_size: int = Field(..., gt=0)
+    mime_type: str = Field(default="application/octet-stream", max_length=128)
+    total_chunks: int = Field(default=1, ge=1, le=100000)
     reply_to_id: Optional[str] = None
 
 
@@ -250,8 +246,7 @@ class PollResponse(BaseModel):
     total_votes: int = 0
     my_votes: list[str] = []  # option_ids
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class PollOptionResponse(BaseModel):
@@ -302,8 +297,7 @@ class StickerResponse(BaseModel):
     width: Optional[int] = None
     height: Optional[int] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StickerPackResponse(BaseModel):

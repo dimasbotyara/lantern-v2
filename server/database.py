@@ -535,8 +535,14 @@ async def init_database() -> None:
     # Создаём #general, если не существует
     async with async_session_factory() as session:
         from sqlalchemy import select
+        # limit(1): если в БД по какой-то причине несколько #general,
+        # scalar_one_or_none() бросал MultipleResultsFound и сервер
+        # вообще не запускался.
         result = await session.execute(
-            select(Chat).where(Chat.chat_type == ChatType.GENERAL.value)
+            select(Chat)
+            .where(Chat.chat_type == ChatType.GENERAL.value)
+            .order_by(Chat.created_at)
+            .limit(1)
         )
         general_chat = result.scalar_one_or_none()
 

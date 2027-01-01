@@ -26,9 +26,34 @@ from server.models import (
 from server.auth import get_current_user
 from server.encryption import encryption_manager
 from server.config import config
+from server.websocket.manager import connection_manager
 
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
+
+
+def _is_deleted_for_user(message: Message, user_id: str) -> bool:
+    """Сообщение удалено «для себя» этим пользователем?"""
+    raw = message.deleted_for_users
+    if not raw:
+        return False
+    try:
+        return user_id in json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return False
+
+
+def _visible_to_user_clause(user_id: str):
+    """SQL-условие: сообщение не удалено «для себя» этим пользователем.
+
+    deleted_for_users хранит JSON-массив вида '["uuid"]', поэтому ищем
+    подстроку с кавычками — ID пользователя не может содержать кавычки.
+    """
+    return or_(
+        Message.deleted_for_users.is_(None),
+        Message.deleted_for_users == "",
+        ~Message.deleted_for_users.contains(f'"{user_id}"'),
+    )
 
 
 # ========================
@@ -64,65 +89,59 @@ async def get_chats(
     result = []
     for chat in chats:
         # Последнее сообщение
+        # Ищем последнее ВИДИМОЕ сообщение: раньше брали просто последнее,
+        # а если оно было удалено «для себя», в сайдбаре пропадала вся
+        # превью-строка чата.
         last_msg_result = await session.execute(
             select(Message)
             .where(
                 Message.chat_id == chat.id,
                 Message.is_deleted == False,
+                _visible_to_user_clause(current_user.id),
             )
-            .order_by(desc(Message.created_at))
+            .order_by(desc(Message.created_at), desc(Message.id))
             .limit(1)
         )
         last_message_obj = last_msg_result.scalar_one_or_none()
 
         last_message = None
         if last_message_obj:
-            # Проверяем что не удалено для текущего пользователя
-            is_hidden = False
-            if last_message_obj.deleted_for_users:
-                try:
-                    deleted_for = json.loads(last_message_obj.deleted_for_users)
-                    is_hidden = current_user.id in deleted_for
-                except json.JSONDecodeError:
-                    pass
+            # Загружаем автора последнего сообщения
+            author_result = await session.execute(
+                select(User).where(User.id == last_message_obj.author_id)
+            )
+            last_author = author_result.scalar_one()
 
-            if not is_hidden:
-                # Загружаем автора последнего сообщения
-                author_result = await session.execute(
-                    select(User).where(User.id == last_message_obj.author_id)
-                )
-                last_author = author_result.scalar_one()
+            content = None
+            if last_message_obj.content_encrypted:
+                content = encryption_manager.decrypt(last_message_obj.content_encrypted)
+                if content and len(content) > 50:
+                    content = content[:50] + "..."
 
-                content = None
-                if last_message_obj.content_encrypted:
-                    content = encryption_manager.decrypt(last_message_obj.content_encrypted)
-                    if content and len(content) > 50:
-                        content = content[:50] + "..."
-
-                last_message = {
-                    "id": last_message_obj.id,
-                    "chat_id": chat.id,
-                    "author": {
-                        "id": last_author.id,
-                        "username": last_author.username,
-                        "display_name": last_author.display_name,
-                        "nick_color": last_author.nick_color,
-                        "avatar_path": last_author.avatar_path,
-                        "status": last_author.status,
-                    },
-                    "message_type": last_message_obj.message_type,
-                    "content": content,
-                    "is_edited": last_message_obj.is_edited,
-                    "is_deleted": last_message_obj.is_deleted,
-                    "created_at": last_message_obj.created_at.isoformat(),
-                    "reactions": [],
-                    "file_attachment": None,
-                    "poll": None,
-                    "sticker": None,
-                    "reply_to": None,
-                    "forwarded_from": None,
-                    "pinned": False,
-                }
+            last_message = {
+                "id": last_message_obj.id,
+                "chat_id": chat.id,
+                "author": {
+                    "id": last_author.id,
+                    "username": last_author.username,
+                    "display_name": last_author.display_name,
+                    "nick_color": last_author.nick_color,
+                    "avatar_path": last_author.avatar_path,
+                    "status": last_author.status,
+                },
+                "message_type": last_message_obj.message_type,
+                "content": content,
+                "is_edited": last_message_obj.is_edited,
+                "is_deleted": last_message_obj.is_deleted,
+                "created_at": last_message_obj.created_at.isoformat(),
+                "reactions": [],
+                "file_attachment": None,
+                "poll": None,
+                "sticker": None,
+                "reply_to": None,
+                "forwarded_from": None,
+                "pinned": False,
+            }
 
         # Непрочитанные
         unread_count = await _get_unread_count(session, chat.id, current_user.id)
@@ -224,7 +243,8 @@ async def create_direct_chat(
     await session.flush()
 
     # Добавляем обоих участников
-    for uid in [current_user.id, request.target_user_id]:
+    member_ids = [current_user.id, request.target_user_id]
+    for uid in member_ids:
         member = ChatMember(
             id=generate_uuid(),
             chat_id=chat.id,
@@ -233,6 +253,12 @@ async def create_direct_chat(
         session.add(member)
 
     await session.commit()
+
+    # Новый чат появился уже после того, как кэш участников WS-менеджера
+    # был заполнен: обновляем его, иначе рассылка событий в этот чат
+    # может идти по устаревшему (пустому) набору участников.
+    for uid in member_ids:
+        await connection_manager.add_to_chat_cache(chat.id, uid)
 
     # Перезагружаем с участниками
     chat_result = await session.execute(
@@ -278,7 +304,10 @@ async def get_messages(
     # пересылка) не должны теряться между страницами.
     if before:
         before_msg = await session.execute(
-            select(Message.created_at).where(Message.id == before)
+            select(Message.created_at).where(
+                Message.id == before,
+                Message.chat_id == chat_id,
+            )
         )
         before_row = before_msg.first()
         if before_row:
@@ -352,10 +381,14 @@ async def search_messages(
     )
     all_messages = result.scalars().all()
 
-    # Расшифровываем и фильтруем
+    # Расшифровываем и фильтруем.
+    # Сообщения, удалённые «для себя», в поиске не должны воскресать —
+    # в истории (get_messages) они уже скрываются.
     query_lower = q.lower()
     matched = []
     for msg in all_messages:
+        if _is_deleted_for_user(msg, current_user.id):
+            continue
         content = encryption_manager.decrypt(msg.content_encrypted)
         if content and query_lower in content.lower():
             matched.append(msg)
@@ -586,6 +619,7 @@ async def _get_unread_count(
         Message.chat_id == chat_id,
         Message.is_deleted == False,
         Message.author_id != user_id,  # Свои сообщения не считаем
+        _visible_to_user_clause(user_id),  # ...и удалённые «для себя»
     )
 
     if read_state and read_state.last_read_message_id:

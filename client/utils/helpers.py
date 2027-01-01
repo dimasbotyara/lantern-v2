@@ -8,6 +8,19 @@ from pathlib import Path
 from typing import Optional, Union
 
 
+def format_host_for_url(host: str) -> str:
+    """Заключает IPv6-адрес в квадратные скобки для использования в URL.
+
+    Zeroconf может вернуть IPv6-адрес, а ``http://fe80::1:8190`` —
+    невалидный URL (порт «прилипает» к адресу). IPv4 и hostname
+    оставляем как есть; уже оформленный ``[::1]`` не переделываем.
+    """
+    host = (host or "").strip()
+    if ":" in host and not host.startswith("["):
+        return f"[{host}]"
+    return host
+
+
 def _parse_utc(value: Union[str, datetime]) -> datetime:
     """
     Парсит ISO-строку/ datetime в aware-UTC.

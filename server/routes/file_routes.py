@@ -6,6 +6,7 @@ REST-эндпоинты для загрузки, скачивания и упр�
 
 import json
 from pathlib import Path
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Query
 from fastapi.responses import FileResponse, StreamingResponse
@@ -26,6 +27,28 @@ from server.routes.chat_routes import _build_full_message_response
 
 
 router = APIRouter(prefix="/api/files", tags=["files"])
+
+
+async def _valid_reply_to_id(
+    session: AsyncSession,
+    chat_id: str,
+    reply_to_id: Optional[str],
+) -> Optional[str]:
+    """Проверяет, что ответ ссылается на существующее сообщение ЭТОГО чата.
+
+    Раньше любой (в том числе несуществующий) ID уходил в ForeignKey:
+    невалидный приводил к 500 (IntegrityError), а ID из чужого чата
+    оставлял в БД перекрёстную ссылку.
+    """
+    if not reply_to_id or reply_to_id == "null":
+        return None
+    result = await session.execute(
+        select(Message.id).where(
+            Message.id == reply_to_id,
+            Message.chat_id == chat_id,
+        )
+    )
+    return reply_to_id if result.first() is not None else None
 
 
 # ========================
@@ -78,6 +101,9 @@ async def upload_file(
             detail=f"Максимальный размер файла: {config.max_file_size // (1024*1024*1024)} GB"
         )
 
+    # Ответ допустим только на сообщение из этого же чата
+    reply_to_id = await _valid_reply_to_id(session, chat_id, reply_to_id)
+
     # Определяем MIME-тип
     mime_type = file.content_type or file_manager.guess_mime_type(file.filename or "file")
 
@@ -109,7 +135,7 @@ async def upload_file(
         chat_id=chat_id,
         author_id=current_user.id,
         message_type=MessageType.FILE.value,
-        reply_to_id=reply_to_id if reply_to_id and reply_to_id != "null" else None,
+        reply_to_id=reply_to_id,
     )
     session.add(message)
     await session.flush()
@@ -190,13 +216,16 @@ async def init_chunked_upload(
             detail=f"Максимальный размер: {config.max_file_size // (1024*1024*1024)} GB"
         )
 
+    # Ответ допустим только на сообщение из этого же чата
+    reply_to_id = await _valid_reply_to_id(session, request.chat_id, request.reply_to_id)
+
     # Создаём сообщение
     message = Message(
         id=generate_uuid(),
         chat_id=request.chat_id,
         author_id=current_user.id,
         message_type=MessageType.FILE.value,
-        reply_to_id=request.reply_to_id,
+        reply_to_id=reply_to_id,
     )
     session.add(message)
     await session.flush()
@@ -259,16 +288,26 @@ async def upload_chunk(
     if member_result.scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Вы не участник чата")
 
+    # Отдельно отличаем «загрузки нет» от «чанк вне диапазона»:
+    # второе — ошибка клиента (400), а не отсутствующий ресурс (404)
+    if not file_manager.has_active_upload(upload_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Загрузка не найдена или уже завершена",
+        )
+
     data = await chunk.read()
 
     try:
-        is_complete, stored_filename = await file_manager.save_chunk(
+        is_complete, stored_filename, received_count = await file_manager.save_chunk(
             upload_id=upload_id,
             chunk_index=chunk_index,
             data=data,
         )
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        code = (status.HTTP_404_NOT_FOUND if "not found" in str(e)
+                else status.HTTP_400_BAD_REQUEST)
+        raise HTTPException(status_code=code, detail=str(e))
 
     # Обновляем attachment
     att_result = await session.execute(
@@ -277,7 +316,8 @@ async def upload_chunk(
     attachment = att_result.scalar_one_or_none()
 
     if attachment:
-        attachment.uploaded_chunks = (attachment.uploaded_chunks or 0) + 1
+        # Сколько УНИКАЛЬНЫХ чанков реально принято (ретраи не считаем)
+        attachment.uploaded_chunks = received_count
         if not attachment.stored_filename:
             attachment.stored_filename = stored_filename
 
@@ -452,9 +492,16 @@ async def get_sticker_file(
 @router.get("/avatar/{user_id}")
 async def get_avatar(
     user_id: str,
+    current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Получить аватар пользователя."""
+    """Получить аватар пользователя (только авторизованным).
+
+    Раньше эндпоинт был единственным файловым роутом без проверки токена:
+    по известному user_id можно было стянуть чужой аватар без входа.
+    Клиент всегда шлёт Bearer-токен через download_bytes(), так что
+    для него ничего не меняется.
+    """
     result = await session.execute(
         select(User).where(User.id == user_id)
     )

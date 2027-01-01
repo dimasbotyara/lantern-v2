@@ -148,10 +148,13 @@ class WebSocketHandler:
             reply_to_id: Optional[str]
         """
         chat_id = payload.get("chat_id")
-        content = payload.get("content", "").strip()
+        raw_content = payload.get("content", "")
+        # WebSocket-клиент не проходит через pydantic-схемы: невалидный
+        # тип (число/список/объект) не должен ронять обработчик
+        content = raw_content.strip() if isinstance(raw_content, str) else ""
         reply_to_id = payload.get("reply_to_id")
 
-        if not chat_id or not content:
+        if not isinstance(chat_id, str) or not chat_id or not content:
             return
 
         # Ограничение длины
@@ -236,9 +239,10 @@ class WebSocketHandler:
             new_content: str
         """
         message_id = payload.get("message_id")
-        new_content = payload.get("new_content", "").strip()
+        raw_content = payload.get("new_content", "")
+        new_content = raw_content.strip() if isinstance(raw_content, str) else ""
 
-        if not message_id or not new_content:
+        if not isinstance(message_id, str) or not message_id or not new_content:
             return
 
         if len(new_content) > 4096:
@@ -393,7 +397,8 @@ class WebSocketHandler:
         message_id = payload.get("message_id")
         emoji = payload.get("emoji", "")
 
-        if not message_id or not emoji:
+        if (not isinstance(message_id, str) or not message_id
+                or not isinstance(emoji, str) or not emoji or len(emoji) > 32):
             return
 
         async with async_session_factory() as session:
@@ -498,8 +503,16 @@ class WebSocketHandler:
             chat_id: str
         """
         chat_id = payload.get("chat_id")
-        if not chat_id:
+        if not isinstance(chat_id, str) or not chat_id:
             return
+
+        # Раньше тут не было проверки членства: любой авторизованный
+        # пользователь мог «печатать» в чужом чате (спуфинг индикатора).
+        async with async_session_factory() as session:
+            if not await self._check_membership(
+                session, chat_id, connected_user.user_id
+            ):
+                return
 
         await self.manager.set_typing(
             chat_id=chat_id,
@@ -528,7 +541,10 @@ class WebSocketHandler:
         custom_text = payload.get("custom_text")
 
         allowed = {"online", "away", "do_not_disturb", "invisible"}
-        if new_status not in allowed:
+        if not isinstance(new_status, str) or new_status not in allowed:
+            return
+        if custom_text is not None and (
+                not isinstance(custom_text, str) or len(custom_text) > 128):
             return
 
         async with async_session_factory() as session:
@@ -752,10 +768,13 @@ class WebSocketHandler:
             message_ids: list[str]
             target_chat_id: str
         """
-        message_ids = payload.get("message_ids", [])
+        raw_message_ids = payload.get("message_ids", [])
+        message_ids = raw_message_ids if isinstance(raw_message_ids, list) else []
         target_chat_id = payload.get("target_chat_id")
 
-        if not message_ids or not target_chat_id:
+        if (not isinstance(target_chat_id, str) or not target_chat_id
+                or not message_ids
+                or not all(isinstance(mid, str) for mid in message_ids)):
             return
 
         async with async_session_factory() as session:
@@ -889,15 +908,22 @@ class WebSocketHandler:
             is_multiple_choice: bool
         """
         chat_id = payload.get("chat_id")
-        question = payload.get("question", "").strip()
-        options = payload.get("options", [])
+        raw_question = payload.get("question", "")
+        question = raw_question.strip() if isinstance(raw_question, str) else ""
+        raw_options = payload.get("options", [])
+        options = raw_options if isinstance(raw_options, list) else []
         is_anonymous = payload.get("is_anonymous", False)
         is_multiple_choice = payload.get("is_multiple_choice", False)
 
-        if not chat_id or not question or len(options) < 2:
+        if not isinstance(chat_id, str) or not chat_id or not question or len(options) < 2:
             return
 
         if len(options) > 10:
+            return
+
+        # Схема CreatePollRequest требует 1..128 символов на вариант,
+        # но WS-события идут мимо неё — валидируем здесь
+        if not all(isinstance(o, str) and 1 <= len(o.strip()) <= 128 for o in options):
             return
 
         async with async_session_factory() as session:
@@ -964,9 +990,10 @@ class WebSocketHandler:
             option_ids: list[str]
         """
         poll_id = payload.get("poll_id")
-        option_ids = payload.get("option_ids", [])
+        raw_option_ids = payload.get("option_ids", [])
+        option_ids = raw_option_ids if isinstance(raw_option_ids, list) else []
 
-        if not poll_id or not option_ids:
+        if not isinstance(poll_id, str) or not poll_id or not option_ids:
             return
 
         async with async_session_factory() as session:
@@ -999,25 +1026,39 @@ class WebSocketHandler:
             # Валидация: голосовать можно только за варианты ЭТОГО опроса.
             # Без проверки клиент мог испортить счётчики чужого опроса.
             valid_option_ids = {opt.id for opt in poll.options}
-            option_ids = [oid for oid in option_ids if oid in valid_option_ids]
+            option_ids = [
+                oid for oid in option_ids
+                if isinstance(oid, str) and oid in valid_option_ids
+            ]
             if not option_ids:
                 return
+            # Повторяющиеся ID в запросе не должны создавать дубликаты
+            option_ids = list(dict.fromkeys(option_ids))
 
             if not poll.is_multiple_choice:
                 # Одиночный выбор — удаляем предыдущие голоса
-                for option in poll.options:
-                    for vote in option.votes:
-                        if vote.user_id == connected_user.user_id:
-                            await session.delete(vote)
+                old_votes = [
+                    vote
+                    for option in poll.options
+                    for vote in option.votes
+                    if vote.user_id == connected_user.user_id
+                ]
+                for vote in old_votes:
+                    await session.delete(vote)
+
+                # ВАЖНО: сначала применяем DELETE, иначе повторный голос
+                # за тот же вариант вставляется раньше удаления старого и
+                # ловит UNIQUE(option_id, user_id) → ошибка vote_poll.
+                if old_votes:
+                    await session.flush()
 
                 # Добавляем новый голос (только первый option_id)
-                if option_ids:
-                    vote = PollVote(
-                        id=generate_uuid(),
-                        option_id=option_ids[0],
-                        user_id=connected_user.user_id,
-                    )
-                    session.add(vote)
+                vote = PollVote(
+                    id=generate_uuid(),
+                    option_id=option_ids[0],
+                    user_id=connected_user.user_id,
+                )
+                session.add(vote)
             else:
                 # Множественный выбор — переключаем голоса
                 for option in poll.options:
@@ -1075,7 +1116,8 @@ class WebSocketHandler:
         chat_id = payload.get("chat_id")
         last_message_id = payload.get("last_message_id")
 
-        if not chat_id or not last_message_id:
+        if (not isinstance(chat_id, str) or not chat_id
+                or not isinstance(last_message_id, str) or not last_message_id):
             return
 
         async with async_session_factory() as session:
@@ -1084,6 +1126,18 @@ class WebSocketHandler:
                 session, chat_id, connected_user.user_id
             )
             if not is_member:
+                return
+
+            # ID должен принадлежать ЭТОМУ чату: иначе в ReadState
+            # окажется сообщение чужого чата и счётчик непрочитанных
+            # считается по чужому timestamp.
+            msg_result = await session.execute(
+                select(Message.id).where(
+                    Message.id == last_message_id,
+                    Message.chat_id == chat_id,
+                )
+            )
+            if msg_result.first() is None:
                 return
 
             # Обновляем или создаём ReadState

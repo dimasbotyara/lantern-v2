@@ -12,6 +12,8 @@ from enum import Enum
 
 import aiohttp
 
+from client.utils.helpers import format_host_for_url
+
 
 class WSState(Enum):
     """Состояния WebSocket-соединения."""
@@ -170,7 +172,10 @@ class WebSocketClient:
             if self._session is None or self._session.closed:
                 self._session = aiohttp.ClientSession()
 
-            url = f"ws://{self._host}:{self._port}/ws?token={self._token}"
+            url = (
+                f"ws://{format_host_for_url(self._host)}:{self._port}"
+                f"/ws?token={self._token}"
+            )
 
             self._ws = await self._session.ws_connect(
                 url,
